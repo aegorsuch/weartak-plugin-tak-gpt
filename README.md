@@ -75,6 +75,14 @@ The project expects a local Android SDK and JDK 17.
 On Windows, use `.\gradlew.bat :app:assembleDebug` and
 `.\gradlew.bat :app:testDebugUnitTest`.
 
+Development APKs are built locally and published as separate GitHub prereleases; they
+never replace the TAK.gov-signed rolling release. Run
+`.\scripts\publish-local-dev.ps1` from a checkout whose source commit exists on the GitHub
+mirror. It builds the debug variant with the local Android SDK, then uploads the APK and
+SHA-256 file to a uniquely tagged prerelease. The upload requires GitHub CLI authentication
+with release-write access to `aegorsuch/weartak-plugin-tak-gpt`. Debug APKs use a local
+debug signing key and require a matching WearTAK development host.
+
 ## Developer Notes
 
 ### README standard for derived plugins
@@ -106,36 +114,34 @@ This repository uses the conventional Android application structure:
 ### Forge release pipeline
 
 `.gitlab-ci.yml` runs publisher/checklist tests and unsigned debug tests for merge requests,
-the default branch, and version tags. Protected default-branch pushes also build a
-production-signed APK, verify its WearTAK production certificate, and publish it to a
-GitHub rolling release. A verified publish dispatches the GitHub workflow, which creates
-one release-testing issue per GitLab pipeline.
+the default branch, and version tags. Protected `main` pushes on the canonical TAK.gov
+project build a production-signed APK, verify its WearTAK production certificate, and
+publish it to the GitHub rolling release. Protected `vX.Y.Z[.B]` tags on TAK.gov build
+official signed release artifacts. A verified publish dispatches the GitHub workflow,
+which creates one release-testing issue per GitLab pipeline.
 
-Before enabling protected default-branch publishing, a project owner must configure these
-GitLab CI/CD variables:
+Before enabling publishing, configure the TAK.gov CI/CD variable `TAK_GPT_GITHUB_TOKEN` as
+masked and protected, with Contents read/write and repository-dispatch access only to the
+GitHub mirror. Set `GITHUB_RELEASE_APPLICATION_ID` to the `applicationId` in
+`app/build.gradle.kts`. Also configure GitHub repository variable `GITHUB_RELEASE_TAG` to
+`TAK.gov-Forge-CI-CD-Pipeline-Release` and `RELEASE_TESTER` to an eligible GitHub username.
+Protect `main` and `v*` release tags on TAK.gov, and protect the fixed release tag on
+GitHub. The fixed GitHub tag must already exist on a commit present in the mirror; the
+publisher never creates or moves it.
 
-| Variable | Value |
-| --- | --- |
-| `WEARTAK_RELEASE_KEYSTORE_B64` | Base64-encoded WearTAK production keystore |
-| `RELEASE_STORE_PASSWORD` | Production keystore password |
-| `RELEASE_KEY_ALIAS` | Production key alias |
-| `RELEASE_KEY_PASSWORD` | Production key password |
-| `GITHUB_RELEASE_REPOSITORY` | GitHub destination as `owner/repository` |
-| `GITHUB_RELEASE_TOKEN` | Masked, protected GitHub token with Contents read/write and repository-dispatch access |
-| `GITHUB_RELEASE_TAG` | Existing fixed tag on the GitHub destination; publisher never creates or moves tags |
-| `GITHUB_RELEASE_APPLICATION_ID` | `applicationId` from `app/build.gradle.kts` |
-| `GITHUB_RELEASE_ASSET_PREFIX` | Plugin name only, e.g. `Sextant`, `LACE`, `TAK-CAD`, `goTenna`, or `MOPP`; omit `WearTAK-Plugin-` |
+The WearTAK production-signing variables `WEARTAK_RELEASE_KEYSTORE_B64`,
+`RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD` must be available
+to protected jobs (they may be inherited from the `weartak-plugins` group). Keep all
+signing and GitHub tokens protected; never commit them. The pipeline is hard-gated to
+`git.tak.gov/weartak-plugins/weartak-plugin-tak-gpt` and
+`aegorsuch/weartak-plugin-tak-gpt`. `settings.gradle.kts` uses TAK Artifactory when
+token-service credentials are available and falls back to Google Maven Central and the
+Gradle plugin portal for local builds.
 
-Protect the GitLab default branch and the fixed GitHub release tag. The GitHub repository
-must define `RELEASE_TESTER` as a username with permission to be assigned issues and
-`GITHUB_RELEASE_TAG` with the same tag value used by GitLab for manual checklist runs.
-Keep signing and GitHub tokens in protected/masked CI variables; never commit them.
-
-New plugin authors must set the APK application ID, choose a unique asset prefix, configure
-the GitHub mirror/release variables above, and provide production signing variables before
-enabling publish jobs. `settings.gradle.kts` uses TAK Artifactory when token-service
-credentials are available and falls back to Google Maven Central and the Gradle plugin
-portal for local builds.
+Before the first production release, replace the template `applicationId`
+(`com.weartak.plugin.appteamplate`) and version (`0.1.0-app-template`) in
+`app/build.gradle.kts`, then set `GITHUB_RELEASE_APPLICATION_ID` to the chosen application
+ID. The publisher rejects APK metadata that does not match this value.
 
 Published APK filenames follow `WearTAK-Plugin-<PluginName>-<version>-p<pipeline>.apk`,
 for example `WearTAK-Plugin-Sextant-5.8.4-p42.apk`. The pipeline is the GitLab

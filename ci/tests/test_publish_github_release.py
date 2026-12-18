@@ -6,37 +6,46 @@ import unittest
 from unittest.mock import Mock, patch
 
 from ci.publish_github_release import (
-    PublishError, artifact, configuration, main, release_asset_name, release_state,
+    ASSET_PREFIX, GITHUB_REPOSITORY, RELEASE_TAG, PublishError, artifact,
+    configuration, main, release_asset_name, release_display_version,
+    release_state,
 )
 
 
 class PublisherTests(unittest.TestCase):
     def setUp(self):
         self.env = {
-            "CI_DEFAULT_BRANCH": "master",
-            "CI_COMMIT_BRANCH": "master",
+            "CI_SERVER_HOST": "git.tak.gov",
+            "CI_PROJECT_PATH": "weartak-plugins/weartak-plugin-tak-gpt",
+            "CI_DEFAULT_BRANCH": "main",
+            "CI_COMMIT_BRANCH": "main",
             "CI_COMMIT_REF_PROTECTED": "true",
             "CI_PIPELINE_SOURCE": "push",
-            "GITHUB_RELEASE_REPOSITORY": "example/plugin",
-            "GITHUB_RELEASE_TOKEN": "test-token",
-            "GITHUB_RELEASE_TAG": "Forge-Release",
+            "TAK_GPT_GITHUB_TOKEN": "test-token",
             "GITHUB_RELEASE_APPLICATION_ID": "com.example.plugin",
-            "GITHUB_RELEASE_ASSET_PREFIX": "EXAMPLE",
-            "CI_PROJECT_PATH": "plugins/example",
             "CI_PROJECT_ID": "12",
             "CI_PIPELINE_IID": "34",
             "CI_PIPELINE_ID": "56",
-            "CI_PIPELINE_URL": "https://git.example/pipelines/56",
+            "CI_PIPELINE_URL": (
+                "https://git.tak.gov/weartak-plugins/weartak-plugin-tak-gpt/"
+                "-/pipelines/56"
+            ),
             "CI_COMMIT_SHA": "a" * 40,
         }
 
     def test_configuration_requires_protected_default_branch_push(self):
         config = configuration(self.env)
-        self.assertEqual(config["repository"], "example/plugin")
+        self.assertEqual(config["repository"], GITHUB_REPOSITORY)
+        self.assertEqual(config["tag"], RELEASE_TAG)
+        self.assertEqual(config["asset_prefix"], ASSET_PREFIX)
         for key, value in (
+            ("CI_SERVER_HOST", "github.com"),
+            ("CI_PROJECT_PATH", "someone/else"),
+            ("CI_DEFAULT_BRANCH", "master"),
             ("CI_COMMIT_REF_PROTECTED", "false"),
             ("CI_PIPELINE_SOURCE", "merge_request_event"),
             ("CI_COMMIT_BRANCH", "feature"),
+            ("CI_PIPELINE_URL", "https://example.test/pipelines/56"),
         ):
             with self.subTest(key=key):
                 invalid = dict(self.env, **{key: value})
@@ -72,17 +81,17 @@ class PublisherTests(unittest.TestCase):
     def test_release_state_rejects_unowned_or_wrong_tag(self):
         release = {
             "body": '<!-- weartak-plugin-release-v1 {"project_id":"12","pipeline_iid":34} -->',
-            "tag_name": "Forge-Release",
+            "tag_name": RELEASE_TAG,
             "prerelease": False,
         }
-        self.assertEqual(release_state(release, "12", "Forge-Release")["pipeline_iid"], 34)
+        self.assertEqual(release_state(release, "12", RELEASE_TAG)["pipeline_iid"], 34)
         with self.assertRaises(PublishError):
-            release_state(release, "13", "Forge-Release")
+            release_state(release, "13", RELEASE_TAG)
         with self.assertRaises(PublishError):
             release_state(release, "12", "wrong-tag")
 
     def test_release_asset_names_preserve_plugin_case_and_pipeline(self):
-        for name in ("Sextant", "LACE", "TAK-CAD", "goTenna", "MOPP"):
+        for name in ("Sextant", "LACE", "TAK-CAD", "goTenna", "MOPP", "TAK-GPT"):
             for version in ("5.8.4", "5.8.4+abcdef12", "5.8.4-p42+abcdef12"):
                 with self.subTest(name=name, version=version):
                     self.assertEqual(
@@ -93,6 +102,11 @@ class PublisherTests(unittest.TestCase):
             release_asset_name("Template", "0.1.0-app-template", 34),
             "WearTAK-Plugin-Template-0.1.0-app-template-p34.apk",
         )
+        self.assertEqual(
+            release_display_version("5.8.4-p42+abcdef12", 42),
+            "5.8.4-p42",
+        )
+        self.assertEqual(release_display_version("5.8.4", 42), "5.8.4-p42")
         with self.assertRaises(PublishError):
             release_asset_name("Sextant", "5.8.4-p41+abcdef12", 42)
 
@@ -111,15 +125,15 @@ class PublisherTests(unittest.TestCase):
             contents = b"unchanged signed apk"
             apk.write_bytes(contents)
             digest = hashlib.sha256(contents).hexdigest()
-            filename = "WearTAK-Plugin-EXAMPLE-5.8.4-p34.apk"
-            old_asset = {"id": 7, "name": "EXAMPLE-5.8.4-p34.apk"}
+            filename = "WearTAK-Plugin-TAK-GPT-5.8.4-p34.apk"
+            old_asset = {"id": 7, "name": "TAK-GPT-5.8.4-p34.apk"}
             new_asset = {
                 "id": 8, "name": filename, "label": filename,
                 "state": "uploaded", "size": len(contents),
             }
             assets = [old_asset, new_asset] if existing else [old_asset]
             release = {
-                "id": 9, "tag_name": self.env["GITHUB_RELEASE_TAG"],
+                "id": 9, "tag_name": RELEASE_TAG,
                 "draft": False, "prerelease": False,
                 "body": '<!-- weartak-plugin-release-v1 '
                         '{"project_id":"12","pipeline_iid":33} -->',
@@ -133,11 +147,11 @@ class PublisherTests(unittest.TestCase):
             def request(method, path, data=None, **kwargs):
                 if method == "GET" and path == "":
                     return {
-                        "full_name": self.env["GITHUB_RELEASE_REPOSITORY"],
+                        "full_name": GITHUB_REPOSITORY,
                         "archived": False, "disabled": False,
                     }
                 if method == "GET" and path.startswith("git/ref/tags/"):
-                    return {"ref": f"refs/tags/{self.env['GITHUB_RELEASE_TAG']}"}
+                    return {"ref": f"refs/tags/{RELEASE_TAG}"}
                 if method == "GET" and path.startswith("releases/"):
                     return dict(release)
                 if method == "POST" and path.startswith("releases/9/assets?"):
@@ -164,7 +178,7 @@ class PublisherTests(unittest.TestCase):
                 self.assertEqual(main(), 1 if corrupt else 0)
             self.assertEqual(apk.read_bytes(), contents)
             self.assertIn(old_asset, assets)
-            self.assertEqual(release["tag_name"], self.env["GITHUB_RELEASE_TAG"])
+            self.assertEqual(release["tag_name"], RELEASE_TAG)
             uploads = [
                 call for call in api.request.call_args_list
                 if call.args[0] == "POST" and "/assets?" in call.args[1]
@@ -175,6 +189,10 @@ class PublisherTests(unittest.TestCase):
             ]
             self.assertEqual(len(release_updates), 0 if corrupt else 1)
             if not corrupt:
+                self.assertEqual(
+                    release["name"],
+                    "TAK.gov Forge CI/CD Pipeline Release (5.8.4-p34)",
+                )
                 self.assertIn("**5.8.4-p34+abcdef12**", release["body"])
                 self.assertIn("**5840034**", release["body"])
                 self.assertIn(digest, release["body"])

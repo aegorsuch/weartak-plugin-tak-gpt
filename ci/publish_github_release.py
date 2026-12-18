@@ -14,6 +14,11 @@ import urllib.request
 MARKER = "weartak-plugin-release-v1"
 DISPATCH_EVENT = "weartak-plugin-release-published"
 OUTPUT = Path("app/build/outputs/apk/release")
+SOURCE_HOST = "git.tak.gov"
+SOURCE_PROJECT = "weartak-plugins/weartak-plugin-tak-gpt"
+GITHUB_REPOSITORY = "aegorsuch/weartak-plugin-tak-gpt"
+RELEASE_TAG = "TAK.gov-Forge-CI-CD-Pipeline-Release"
+ASSET_PREFIX = "TAK-GPT"
 
 
 class PublishError(Exception):
@@ -60,7 +65,7 @@ class GitHub:
                 return None
             raise PublishError(
                 f"GitHub {method} {path.split('?')[0]} returned HTTP {error.code}. "
-                "Check protected GITHUB_RELEASE_TOKEN permissions and repository setup."
+                "Check protected TAK_GPT_GITHUB_TOKEN permissions and repository setup."
             ) from None
         except urllib.error.URLError:
             raise PublishError(
@@ -105,16 +110,20 @@ class GitHub:
 
 
 def configuration(env):
-    if not env.get("CI_DEFAULT_BRANCH") or env.get("CI_COMMIT_BRANCH") != env.get("CI_DEFAULT_BRANCH"):
-        raise PublishError("Publishing requires a push to the GitLab default branch.")
+    expected = {
+        "CI_SERVER_HOST": SOURCE_HOST,
+        "CI_PROJECT_PATH": SOURCE_PROJECT,
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BRANCH": "main",
+    }
+    for name, value in expected.items():
+        if env.get(name) != value:
+            raise PublishError(f"Publishing requires {name}={value}.")
     if env.get("CI_COMMIT_REF_PROTECTED") != "true" or env.get("CI_PIPELINE_SOURCE") != "push":
         raise PublishError("Publishing requires a protected default-branch push pipeline.")
     required = (
-        "GITHUB_RELEASE_REPOSITORY",
-        "GITHUB_RELEASE_TOKEN",
-        "GITHUB_RELEASE_TAG",
+        "TAK_GPT_GITHUB_TOKEN",
         "GITHUB_RELEASE_APPLICATION_ID",
-        "GITHUB_RELEASE_ASSET_PREFIX",
         "CI_PROJECT_PATH",
         "CI_PROJECT_ID",
         "CI_PIPELINE_IID",
@@ -125,28 +134,25 @@ def configuration(env):
     for name in required:
         if not env.get(name):
             raise PublishError(f"Missing required CI variable {name}.")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", env["GITHUB_RELEASE_REPOSITORY"]):
-        raise PublishError("Invalid GITHUB_RELEASE_REPOSITORY.")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", env["GITHUB_RELEASE_TAG"]):
-        raise PublishError("Invalid GITHUB_RELEASE_TAG.")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", env["GITHUB_RELEASE_APPLICATION_ID"]):
         raise PublishError("Invalid GITHUB_RELEASE_APPLICATION_ID.")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", env["GITHUB_RELEASE_ASSET_PREFIX"]):
-        raise PublishError("Invalid GITHUB_RELEASE_ASSET_PREFIX.")
     for name in ("CI_PROJECT_ID", "CI_PIPELINE_IID", "CI_PIPELINE_ID"):
         if not re.fullmatch(r"[1-9][0-9]*", env[name]):
             raise PublishError(f"Invalid {name}.")
     if not re.fullmatch(r"[0-9a-f]{40,64}", env["CI_COMMIT_SHA"]):
         raise PublishError("Invalid CI_COMMIT_SHA.")
     pipeline_url = urllib.parse.urlsplit(env["CI_PIPELINE_URL"])
-    if pipeline_url.scheme != "https" or not pipeline_url.netloc:
-        raise PublishError("CI_PIPELINE_URL must be an HTTPS URL.")
+    expected_pipeline_url = (
+        f"https://{SOURCE_HOST}/{SOURCE_PROJECT}/-/pipelines/{env['CI_PIPELINE_ID']}"
+    )
+    if pipeline_url.scheme != "https" or env["CI_PIPELINE_URL"] != expected_pipeline_url:
+        raise PublishError("CI_PIPELINE_URL does not match the canonical TAK.gov project.")
     return {
-        "repository": env["GITHUB_RELEASE_REPOSITORY"],
-        "token": env["GITHUB_RELEASE_TOKEN"],
-        "tag": env["GITHUB_RELEASE_TAG"],
+        "repository": GITHUB_REPOSITORY,
+        "token": env["TAK_GPT_GITHUB_TOKEN"],
+        "tag": RELEASE_TAG,
         "application_id": env["GITHUB_RELEASE_APPLICATION_ID"],
-        "asset_prefix": env["GITHUB_RELEASE_ASSET_PREFIX"],
+        "asset_prefix": ASSET_PREFIX,
         "project_path": env["CI_PROJECT_PATH"],
         "project_id": env["CI_PROJECT_ID"],
         "pipeline_iid": int(env["CI_PIPELINE_IID"]),
@@ -214,6 +220,12 @@ def release_asset_name(asset_prefix, version, pipeline_iid):
     return f"WearTAK-Plugin-{asset_prefix}-{filename_version}-p{pipeline_iid}.apk"
 
 
+def release_display_version(version, pipeline_iid):
+    display = version.split("+", 1)[0]
+    suffix = f"-p{pipeline_iid}"
+    return display if display.endswith(suffix) else display + suffix
+
+
 def publish(api, state, apk, digest, version, code, *, asset_prefix):
     asset_name = release_asset_name(asset_prefix, version, state["pipeline_iid"])
     repository = api.request("GET", "")
@@ -244,7 +256,10 @@ def publish(api, state, apk, digest, version, code, *, asset_prefix):
             raise PublishError("Same pipeline has different source/artifact; refusing replacement.")
 
     state = dict(state, sha256=digest)
-    title = f"TAK.gov Forge CI/CD Pipeline Release ({version}-p{state['pipeline_iid']})"
+    title = (
+        "TAK.gov Forge CI/CD Pipeline Release "
+        f"({release_display_version(version, state['pipeline_iid'])})"
+    )
     body = (
         "Automatically published stable WearTAK plugin build.\n\n"
         f"- APK version: **{version}** (versionCode **{code}**)\n"

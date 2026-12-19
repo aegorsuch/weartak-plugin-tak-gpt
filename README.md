@@ -155,7 +155,7 @@ which creates one release-testing issue per GitLab pipeline.
 Before enabling publishing, configure the TAK.gov CI/CD variable `TAK_GPT_GITHUB_TOKEN` as
 masked and protected, with Contents read/write and repository-dispatch access only to the
 GitHub mirror. Set `GITHUB_RELEASE_APPLICATION_ID` to the `applicationId` in
-`app/build.gradle.kts`. Also configure GitHub repository variable `GITHUB_RELEASE_TAG` to
+`app/build.gradle.kts`. Also configure GitHub repository variable `RELEASE_TESTING_TAG` to
 `TAK.gov-Forge-CI-CD-Pipeline-Release` and `RELEASE_TESTER` to an eligible GitHub username.
 Protect `main` and `v*` release tags on TAK.gov, and protect the fixed release tag on
 GitHub. The fixed GitHub tag must already exist on a commit present in the mirror; the

@@ -724,6 +724,13 @@ class MainActivity : AppCompatActivity() {
                                     setSendingState(false)
                                     setStatus(R.string.chat_navigation_unavailable)
                                 }
+                            } else if (VoiceCommandInputParser.looksLikeReadOnlyQuery(text)) {
+                                logVoiceEvent("Read-only query not matched; chat fallback blocked")
+                                runOnUiThread {
+                                    if (isFinishing || isDestroyed) return@runOnUiThread
+                                    setSendingState(false)
+                                    setStatus(R.string.chat_local_command_not_found)
+                                }
                             } else {
                                 logVoiceEvent("No local command matched; chat unavailable")
                                 sendChatOnWorker(text)
@@ -747,7 +754,8 @@ class MainActivity : AppCompatActivity() {
                         }
                     } else if (localOnly || VoiceCommandInputParser.looksLikeMarkerCommand(text) ||
                         VoiceCommandInputParser.looksLikeAlertCommand(text) ||
-                        VoiceCommandInputParser.looksLikeNavigationCommand(text)
+                        VoiceCommandInputParser.looksLikeNavigationCommand(text) ||
+                        VoiceCommandInputParser.looksLikeReadOnlyQuery(text)
                     ) {
                         runOnUiThread {
                             if (isFinishing || isDestroyed) return@runOnUiThread

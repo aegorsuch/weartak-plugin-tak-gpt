@@ -15,6 +15,8 @@ import androidx.appcompat.app.AlertDialog
 import com.weartak.plugin.template.service.TemplatePluginRuntime
 import com.weartak.plugin.sdk.commands.v1.VoiceCommandContractV1
 import com.weartak.plugin.sdk.commands.v1.VoiceCommandArgumentV1
+import com.weartak.plugin.sdk.commands.v1.VoiceCommandArgumentSpecV1
+import com.weartak.plugin.sdk.commands.v1.VoiceCommandProvenanceV1
 import com.weartak.plugin.sdk.commands.v1.VoiceCommandResultV1
 import com.weartak.plugin.sdk.commands.v1.VoiceCommandV1
 import org.junit.After
@@ -241,6 +243,80 @@ class MainActivityCleanupTest {
             assertEquals(
                 activity.getString(R.string.chat_local_command_accepted),
                 render.invoke(activity, command.copy(commandId = "builtin.open.chat"), result, arguments),
+            )
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun timeQueryResult_displaysHostTimeAndProvenance() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        try {
+            val command = VoiceCommandV1(
+                commandId = "builtin.query.time_utc",
+                source = VoiceCommandContractV1.SOURCE_BUILT_IN,
+                sourcePluginId = null,
+                sourceLabel = "WearTAK",
+                label = "Time (UTC)",
+                readOnly = true,
+                outputs = listOf(VoiceCommandArgumentSpecV1("value", "Time", VoiceCommandContractV1.TYPE_STRING, true)),
+            )
+            val result = VoiceCommandResultV1(
+                "request",
+                command.commandId,
+                VoiceCommandContractV1.OK,
+                values = listOf(VoiceCommandArgumentV1("value", VoiceCommandContractV1.TYPE_STRING, stringValue = "1520Z")),
+                provenance = listOf(VoiceCommandProvenanceV1("host", "WearTAK", "device clock")),
+            )
+            val render = MainActivity::class.java.getDeclaredMethod(
+                "voiceCommandResultMessage", VoiceCommandV1::class.java, VoiceCommandResultV1::class.java, List::class.java,
+            ).apply { isAccessible = true }
+            assertEquals(
+                "Time: 1520Z\nWearTAK (device clock)",
+                render.invoke(controller.get(), command, result, emptyList<VoiceCommandArgumentV1>()),
+            )
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun routePointCount_displaysHostValueOrUnavailableMessage() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        try {
+            val command = VoiceCommandV1(
+                commandId = "builtin.query.route_point_count",
+                source = VoiceCommandContractV1.SOURCE_BUILT_IN,
+                sourcePluginId = null,
+                sourceLabel = "WearTAK",
+                label = "Total route points",
+                readOnly = true,
+                outputs = listOf(VoiceCommandArgumentSpecV1("value", "Route points", VoiceCommandContractV1.TYPE_LONG, true)),
+            )
+            val success = VoiceCommandResultV1(
+                "request",
+                command.commandId,
+                VoiceCommandContractV1.OK,
+                values = listOf(VoiceCommandArgumentV1("value", VoiceCommandContractV1.TYPE_LONG, longValue = 15)),
+                provenance = listOf(VoiceCommandProvenanceV1("host", "WearTAK", "route snapshot")),
+            )
+            val unavailable = VoiceCommandResultV1(
+                "request",
+                command.commandId,
+                VoiceCommandContractV1.FAILED,
+                message = "No active route",
+            )
+            val render = MainActivity::class.java.getDeclaredMethod(
+                "voiceCommandResultMessage", VoiceCommandV1::class.java, VoiceCommandResultV1::class.java, List::class.java,
+            ).apply { isAccessible = true }
+            assertEquals(
+                "Route points: 15\nWearTAK (route snapshot)",
+                render.invoke(controller.get(), command, success, emptyList<VoiceCommandArgumentV1>()),
+            )
+            assertEquals(
+                "No active route",
+                render.invoke(controller.get(), command, unavailable, emptyList<VoiceCommandArgumentV1>()),
             )
         } finally {
             controller.destroy()

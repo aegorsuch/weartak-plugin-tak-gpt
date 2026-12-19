@@ -21,4 +21,17 @@ class LocalVoiceCommandParserTest {
         )
         assertNull(LocalVoiceCommandParser.parse("Tell TAK GPT to open map"))
     }
+
+    @Test
+    fun parse_recognizesCommandDiscoveryPhrasesWithoutCapturingOtherQuestions() {
+        for (phrase in listOf(
+            "List commands",
+            "Show commands!",
+            "What commands are available?",
+            "What can I say?",
+        )) {
+            assertEquals(LocalVoiceCommand.LIST_LOCAL_COMMANDS, LocalVoiceCommandParser.parse(phrase))
+        }
+        assertNull(LocalVoiceCommandParser.parse("What can I say to my friend?"))
+    }
 }

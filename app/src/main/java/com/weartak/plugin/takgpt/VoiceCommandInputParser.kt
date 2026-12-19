@@ -48,6 +48,9 @@ object VoiceCommandInputParser {
     fun looksLikeNavigationCommand(text: String): Boolean =
         navigationCommandId(normalize(text)) != null || PLUGIN_NAVIGATION_UTTERANCE.matches(normalize(text))
 
+    fun looksLikeReadOnlyQuery(text: String): Boolean =
+        readOnlyQueryCommandId(normalize(text)) != null
+
     fun select(text: String, commands: List<VoiceCommandSpec>): VoiceCommandSelection {
         val utterance = normalize(text)
         if (utterance.isEmpty()) return VoiceCommandSelection.NotFound
@@ -70,7 +73,8 @@ object VoiceCommandInputParser {
             (utterance == label || utterance == sourceAndLabel) &&
                 (command.commandId !in MARKER_CLEAR_LAST_COMMAND_IDS || safeMarkerClearLast(command)) &&
                 (command.commandId != MARKER_CLEAR_BY_TITLE_COMMAND_ID || safeMarkerClearByTitle(command)) &&
-                (command.commandId !in NAVIGATION_COMMAND_IDS || safeNavigation(command))
+                (command.commandId !in NAVIGATION_COMMAND_IDS || safeNavigation(command)) &&
+                (command.commandId !in READ_ONLY_QUERY_OUTPUT_TYPES || safeReadOnlyQuery(command))
         }
         val matches = if (directMatches.isNotEmpty()) {
             directMatches.map { it to emptyMap<String, Any>() }
@@ -80,6 +84,7 @@ object VoiceCommandInputParser {
                     ?: markerClearInputs(text, command)?.let { command to it }
                     ?: markerClearByTitleInputs(text, command)?.let { command to it }
                     ?: navigationInputs(utterance, command)?.let { command to it }
+                    ?: readOnlyQueryInputs(utterance, command)?.let { command to it }
                     ?: alertInputs(text, command)?.let { command to it }
             }
         }
@@ -178,6 +183,36 @@ object VoiceCommandInputParser {
     private fun safeNavigation(command: VoiceCommandSpec): Boolean =
         command.inputs.isEmpty() && !command.readOnly && !command.confirmationRequired
 
+    private fun readOnlyQueryInputs(utterance: String, command: VoiceCommandSpec): Map<String, Any>? {
+        val commandId = readOnlyQueryCommandId(utterance) ?: return null
+        return if (command.commandId == commandId && safeReadOnlyQuery(command)) emptyMap() else null
+    }
+
+    private fun safeReadOnlyQuery(command: VoiceCommandSpec): Boolean {
+        val outputType = READ_ONLY_QUERY_OUTPUT_TYPES[command.commandId] ?: return false
+        if (command.sourcePluginId != null || !command.readOnly || command.confirmationRequired ||
+            command.inputs.isNotEmpty() || command.outputs.size != 1
+        ) return false
+        val output = command.outputs.single()
+        return output.name == "value" && output.required && output.valueType == outputType
+    }
+
+    private fun readOnlyQueryCommandId(utterance: String): String? =
+        when (utterance) {
+            "what time is it", "what is the time", "what's the time", "whats the time",
+            "what is the local time", "what time is it locally", "local time" ->
+                "builtin.query.time_local"
+            "what is utc time", "what is the utc time", "what time is it in utc",
+            "what is zulu time", "what is the zulu time", "what time is it in zulu",
+            "what is the time in zulu", "utc time", "zulu time" ->
+                "builtin.query.time_utc"
+            "current route target point", "what is the current route target point",
+            "what is my current route target point" -> "builtin.query.route_point"
+            "total route points", "route point count", "what is the route point count",
+            "how many points are in the route", "how many route points" -> "builtin.query.route_point_count"
+            else -> null
+        }
+
     private fun pluginName(label: String): String =
         label.replace("-", " ").removePrefix("open ").removePrefix("the ")
             .removePrefix("weartak plugin ").removeSuffix(" dev").removeSuffix(" release")
@@ -217,6 +252,12 @@ object VoiceCommandInputParser {
         "builtin.marker.drop_friendly_at_location",
         "marker.drop_at_location",
         "marker.drop_friendly_at_location",
+    )
+    private val READ_ONLY_QUERY_OUTPUT_TYPES = mapOf(
+        "builtin.query.time_local" to VoiceCommandValueType.STRING,
+        "builtin.query.time_utc" to VoiceCommandValueType.STRING,
+        "builtin.query.route_point" to VoiceCommandValueType.LONG,
+        "builtin.query.route_point_count" to VoiceCommandValueType.LONG,
     )
     private val MARKER_CLEAR_LAST_COMMAND_IDS = setOf(
         "builtin.marker.clear_last",

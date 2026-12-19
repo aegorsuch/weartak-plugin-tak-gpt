@@ -17,7 +17,9 @@ object LocalVoiceCommandParser {
             .trimEnd('.', '!', '?')
 
         return when (normalized) {
-            "list local commands", "show local commands" -> LocalVoiceCommand.LIST_LOCAL_COMMANDS
+            "list local commands", "show local commands",
+            "list commands", "show commands", "what commands are available",
+            "what can i say" -> LocalVoiceCommand.LIST_LOCAL_COMMANDS
             "open map", "open the map" -> LocalVoiceCommand.OPEN_MAP
             "drop friendly at my location" -> LocalVoiceCommand.DROP_FRIENDLY_AT_LOCATION
             else -> null

@@ -21,6 +21,10 @@ dispatch is disabled until a private route to TAK GPT can be verified; the plugi
 fabricate replies.
 
 Local commands are matched by exact command label, optionally prefixed by source label.
+Say `List commands` or `What can I say?` to show available local commands.
+With a compatible host, `What time is it?` and `What is Zulu time?` read the device clock.
+`Current route target point` and `How many route points?` query an active route. The target
+is a one-based geometry index; the total includes control vertices, not only checkpoints.
 Marker drops also accept `Drop Friendly 2525D at my location with title Pizza` and
 `Drop 2525D point at my location with title Pizza`; the latter defaults to Friendly.
 `Drop point` or `Drop friendly at me` requests a Friendly point titled `Point` through WearTAK's command catalog.

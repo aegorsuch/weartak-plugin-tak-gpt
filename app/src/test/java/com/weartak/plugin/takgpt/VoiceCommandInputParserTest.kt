@@ -52,6 +52,78 @@ class VoiceCommandInputParserTest {
     }
 
     @Test
+    fun timeQueriesRequireExpectedReadOnlyHostSchema() {
+        val value = input("value", VoiceCommandValueType.STRING)
+        val local = command("builtin.query.time_local", "WearTAK", "Time (Local)")
+            .copy(readOnly = true, outputs = listOf(value))
+        val utc = command("builtin.query.time_utc", "WearTAK", "Time (UTC)")
+            .copy(readOnly = true, outputs = listOf(value))
+        for (phrase in listOf("What time is it?", "What's the time?", "whats the time", "What is the local time?", "Local time")) {
+            assertEquals(VoiceCommandSelection.Selected(local), VoiceCommandInputParser.select(phrase, listOf(local, utc)))
+            assertTrue(VoiceCommandInputParser.looksLikeReadOnlyQuery(phrase))
+        }
+        for (phrase in listOf("What time is it in UTC?", "What is Zulu time?", "What is the time in Zulu?", "Zulu time")) {
+            assertEquals(VoiceCommandSelection.Selected(utc), VoiceCommandInputParser.select(phrase, listOf(local, utc)))
+            assertTrue(VoiceCommandInputParser.looksLikeReadOnlyQuery(phrase))
+        }
+        assertEquals(
+            VoiceCommandSelection.Disabled(local.copy(enabled = false)),
+            VoiceCommandInputParser.select("What time is it?", listOf(local.copy(enabled = false))),
+        )
+        for (invalid in listOf(
+            local.copy(readOnly = false),
+            local.copy(confirmationRequired = true),
+            local.copy(inputs = listOf(input("value", VoiceCommandValueType.STRING))),
+            local.copy(outputs = emptyList()),
+            local.copy(outputs = listOf(input("value", VoiceCommandValueType.LONG))),
+            local.copy(sourcePluginId = "other.plugin"),
+        )) {
+            assertEquals(VoiceCommandSelection.NotFound, VoiceCommandInputParser.select("What time is it?", listOf(invalid)))
+            assertEquals(VoiceCommandSelection.NotFound, VoiceCommandInputParser.select("Time (Local)", listOf(invalid)))
+        }
+        assertEquals(
+            VoiceCommandSelection.NotFound,
+            VoiceCommandInputParser.select("What time is it in Tokyo?", listOf(local, utc)),
+        )
+        assertFalse(VoiceCommandInputParser.looksLikeReadOnlyQuery("What time is it in Tokyo?"))
+    }
+
+    @Test
+    fun routeQueriesRequireExpectedReadOnlyNumericSchema() {
+        val value = input("value", VoiceCommandValueType.LONG)
+        val point = command("builtin.query.route_point", "WearTAK", "Current route target point")
+            .copy(readOnly = true, outputs = listOf(value))
+        val count = command("builtin.query.route_point_count", "WearTAK", "Total route points")
+            .copy(readOnly = true, outputs = listOf(value))
+        for (phrase in listOf("Current route target point", "What is my current route target point?")) {
+            assertEquals(VoiceCommandSelection.Selected(point), VoiceCommandInputParser.select(phrase, listOf(point, count)))
+            assertTrue(VoiceCommandInputParser.looksLikeReadOnlyQuery(phrase))
+        }
+        for (phrase in listOf("How many points are in the route?", "Route point count")) {
+            assertEquals(VoiceCommandSelection.Selected(count), VoiceCommandInputParser.select(phrase, listOf(point, count)))
+            assertTrue(VoiceCommandInputParser.looksLikeReadOnlyQuery(phrase))
+        }
+        for (invalid in listOf(
+            point.copy(readOnly = false),
+            point.copy(confirmationRequired = true),
+            point.copy(inputs = listOf(input("value", VoiceCommandValueType.LONG))),
+            point.copy(outputs = emptyList()),
+            point.copy(outputs = listOf(input("value", VoiceCommandValueType.STRING))),
+            point.copy(sourcePluginId = "other.plugin"),
+        )) {
+            assertEquals(
+                VoiceCommandSelection.NotFound,
+                VoiceCommandInputParser.select("What is my current route target point?", listOf(invalid)),
+            )
+            assertEquals(
+                VoiceCommandSelection.NotFound,
+                VoiceCommandInputParser.select("Current route target point", listOf(invalid)),
+            )
+        }
+        assertFalse(VoiceCommandInputParser.looksLikeReadOnlyQuery("How many checkpoints are left?"))
+    }
+
+    @Test
     fun selectParsesMarkerTypeAndFreeFormTitleFromSingleUtterance() {
         val command = command("builtin.marker.drop_at_location", "WearTAK", "Drop marker at my location")
             .copy(inputs = listOf(

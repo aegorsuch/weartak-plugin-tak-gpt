@@ -3,12 +3,19 @@ package com.weartak.plugin.template.service
 import android.os.Bundle
 import android.os.RemoteException
 import android.util.Log
+import com.weartak.plugin.takgpt.VoiceCommandCatalogLoad
+import com.weartak.plugin.takgpt.VoiceCommandClient
+import com.weartak.plugin.takgpt.VoiceCommandInvocation
 import com.weartak.plugin.sdk.aidl.IWearTakHostCallback
 import com.weartak.plugin.sdk.aidl.IWearTakMapLayerControl
 import com.weartak.plugin.sdk.aidl.IWearTakPluginControl
 import com.weartak.plugin.sdk.binder.PluginBinderErrorReporter
 import com.weartak.plugin.sdk.binder.PluginHostNotifier
 import com.weartak.plugin.sdk.binder.PluginToast
+import com.weartak.plugin.sdk.commands.confirmation.v1.VoiceCommandConfirmationContractV1
+import com.weartak.plugin.sdk.commands.v1.VoiceCommandContractV1
+import com.weartak.plugin.sdk.commands.v1.VoiceCommandRequestV1
+import com.weartak.plugin.sdk.commands.v1.VoiceCommandV1
 import com.weartak.plugin.sdk.model.AlertRequestParcel
 import com.weartak.plugin.sdk.model.CepRuleEventParcel
 import com.weartak.plugin.sdk.model.CepRuleOperation
@@ -49,6 +56,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 data class TemplatePluginSnapshot(
@@ -99,8 +107,11 @@ object TemplatePluginRuntime {
     const val ACTION_SENSOR_EVENT = "sensor.event"
     const val ACTION_SENSOR_BATCH = "sensor.batch"
     const val ACTION_COT_READY = "cot.ready"
+    const val ACTION_CHAT_SEND = "chat.send"
+    const val ACTION_LOCAL_FRIENDLY_DROP = "local.friendly.drop"
 
     private const val DEMO_MARKER_ID = "weartak.template.demo.marker"
+    private const val MAX_CHAT_MESSAGE_LENGTH = 4000
 
     private val lock = Any()
     private val observers = CopyOnWriteArrayList<TemplatePluginSnapshotObserver>()
@@ -125,6 +136,9 @@ object TemplatePluginRuntime {
 
     @Volatile
     private var hostUid: Int? = null
+
+    @Volatile
+    private var voiceCommandClient: VoiceCommandClient? = null
 
     @Volatile
     private var lifecycleState: PluginLifecycleState = PluginLifecycleState.BOUND
@@ -267,14 +281,14 @@ object TemplatePluginRuntime {
             MainUiCardParcel(
                 cardType = MainUiCardTypes.STATUS,
                 cardId = "status",
-                title = "Template",
-                subtitle = "Contract shell",
+                title = "TAK GPT",
+                subtitle = "WearTAK server contact",
             ),
             MainUiCardParcel(
                 cardType = MainUiCardTypes.KEY_VALUE_LIST,
-                cardId = "kv",
-                title = "Signals",
-                subtitle = "Placeholder",
+                cardId = "chat",
+                title = "Chat",
+                subtitle = "Keyboard or hold-to-talk",
             ),
         ),
     )
@@ -333,8 +347,19 @@ object TemplatePluginRuntime {
         control: IWearTakPluginControl?,
         controlV2: IWearTakPluginHostControlV2?,
         callback: IWearTakHostCallback?,
+        trustedHostIdentity: Boolean = false,
     ) {
         synchronized(lock) {
+            voiceCommandClient = init?.hostExtras?.let { extras ->
+                VoiceCommandContractV1.fromHostExtras(extras)?.let { host ->
+                    VoiceCommandClient(
+                        host,
+                        if (trustedHostIdentity) VoiceCommandConfirmationContractV1.fromHostExtras(extras) else null,
+                        init.hostPackageName.takeIf { trustedHostIdentity },
+                        init.hostUid.takeIf { trustedHostIdentity },
+                    )
+                }
+            }
             if (init != null) {
                 hostPackageName = init.hostPackageName
                 hostUid = init.hostUid
@@ -362,9 +387,76 @@ object TemplatePluginRuntime {
             pluginControl = null
             pluginControlV2 = null
             hostCallback = null
+            voiceCommandClient = null
             lastActionMessage = "host detached"
         }
         notifyObservers()
+    }
+
+    fun isChatDispatchAvailable(): Boolean = false
+
+    fun loadVoiceCommandCatalog(shouldContinue: () -> Boolean = { true }): VoiceCommandCatalogLoad {
+        val client = voiceCommandClient
+            ?: return VoiceCommandCatalogLoad.Failed(null, "WearTAK host does not provide local commands.")
+        return client.loadCatalog { voiceCommandClient === client && shouldContinue() }
+    }
+
+    fun invokeVoiceCommand(
+        request: VoiceCommandRequestV1,
+        command: VoiceCommandV1,
+        shouldContinue: () -> Boolean = { true },
+    ): VoiceCommandInvocation {
+        val client = voiceCommandClient
+            ?: return VoiceCommandInvocation.Failed("WearTAK host command connection is unavailable.")
+        return client.invoke(request, command) { voiceCommandClient === client && shouldContinue() }
+    }
+
+    fun publishFriendlyMarker(latitude: Double, longitude: Double): TemplateActionOutcome {
+        if (!latitude.isFinite() || latitude !in -90.0..90.0 ||
+            !longitude.isFinite() || longitude !in -180.0..180.0
+        ) {
+            return fail(ACTION_LOCAL_FRIENDLY_DROP, "Current location is invalid", attached = isAttached())
+        }
+        val control = pluginControl ?: return notAttached(
+            ACTION_LOCAL_FRIENDLY_DROP,
+            "WearTAK host control unavailable",
+        )
+        return try {
+            val marker = MarkerParcel(
+                markerId = "${declaredPluginId.ifBlank { "com.weartak.plugin.takgpt" }}.friendly.${UUID.randomUUID()}",
+                title = "Friendly",
+                attributes = Bundle().apply {
+                    putString(MarkerContract.ATTR_MARKER_TYPE, "a-f-G")
+                    putString(MarkerContract.ATTR_REMARK, "Local voice command")
+                    putDouble(MarkerContract.ATTR_LAT, latitude)
+                    putDouble(MarkerContract.ATTR_LON, longitude)
+                },
+            )
+            control.requestMarkerPublish(marker)
+            recordAction(
+                ACTION_LOCAL_FRIENDLY_DROP,
+                "friendly marker requested; delivery unconfirmed",
+            )
+        } catch (ex: RemoteException) {
+            reportActionError(
+                ACTION_LOCAL_FRIENDLY_DROP,
+                "friendly marker request failed: ${ex.message ?: "remote error"}",
+            )
+        } catch (ex: RuntimeException) {
+            reportActionError(
+                ACTION_LOCAL_FRIENDLY_DROP,
+                "friendly marker request failed: ${ex.message ?: "runtime error"}",
+            )
+        }
+    }
+
+    fun sendChatToTakGpt(message: String): TemplateActionOutcome {
+        val text = message.trim()
+        if (text.isEmpty()) return fail(ACTION_CHAT_SEND, "Message is empty", attached = isAttached())
+        if (text.length > MAX_CHAT_MESSAGE_LENGTH) {
+            return fail(ACTION_CHAT_SEND, "Message exceeds the 4000-character chat limit", attached = isAttached())
+        }
+        return fail(ACTION_CHAT_SEND, "Chat unavailable: private TAK GPT route not verified. Message not sent.", attached = isAttached())
     }
 
     fun updateLifecycle(state: PluginLifecycleState) {
@@ -391,12 +483,12 @@ object TemplatePluginRuntime {
             displayName = displayNameOverride,
             versionName = versionName,
             packageName = packageName,
-            description = "Reference plugin template with settings, main UI, and control-plane examples.",
+            description = "Keyboard and hold-to-talk interface for the TAK GPT server contact.",
         )
 
     fun getCapabilities(hostedMainUi: Boolean, externalMainActivity: Boolean) =
         PluginCapabilitiesParcel(
-            hostedSettingsUi = true,
+            hostedSettingsUi = false,
             hostedMainUi = hostedMainUi,
             externalSettingsActivity = false,
             externalMainActivity = externalMainActivity,
@@ -478,12 +570,15 @@ object TemplatePluginRuntime {
 
     fun getMainUiState(): Bundle = synchronized(lock) {
         Bundle().apply {
-            putString("kv_row1_label", "Stream")
-            putString("kv_row1_value", if (settingsValues.getBoolean("enable_stream")) "on" else "off")
-            putString("kv_row2_label", "Report")
-            putString("kv_row2_value", settingsValues.getString("report_mode") ?: "summary")
-            putString("kv_row3_label", "Actions")
-            putString("kv_row3_value", "cep=$cepRuns settings=$settingsRuns map=$mapRuns alert=$alertRuns hello=$helloRuns")
+            putString("kv_row1_label", "Contact")
+            putString("kv_row1_value", "TAK GPT")
+            putString("kv_row2_label", "Input")
+            putString("kv_row2_value", "Keyboard / hold to talk")
+            putString("kv_row3_label", "Chat bridge")
+            putString(
+                "kv_row3_value",
+                "WearTAK chat route unavailable",
+            )
             putString("kv_row4_label", "Host")
             putString("kv_row4_value", hostSettings?.callsign?.ifBlank { hostPackageName ?: "pending" } ?: (hostPackageName ?: "pending"))
             putString("kv_row5_label", "Network")
@@ -526,7 +621,7 @@ object TemplatePluginRuntime {
         val control = pluginControl ?: return notAttached(ACTION_COT_DEMO, "host control unavailable")
         return try {
             val timestamp = System.currentTimeMillis()
-            val uid = "${declaredPluginId.ifBlank { "com.weartak.plugin.template" }}.demo.cot"
+            val uid = "${declaredPluginId.ifBlank { "com.weartak.plugin.takgpt" }}.demo.cot"
             val cotXml = "<event version=\"2.0\" uid=\"$uid\" type=\"b-m-p-s-p-l\" " +
                 "how=\"m-g\" time=\"${cotTimestamp(timestamp)}\" start=\"${cotTimestamp(timestamp)}\" " +
                 "stale=\"${cotTimestamp(timestamp + 60000L)}\"/>"
@@ -859,6 +954,7 @@ object TemplatePluginRuntime {
             hostCallback = null
             pluginControl = null
             pluginControlV2 = null
+            voiceCommandClient = null
             hostPackageName = null
             hostUid = null
             lifecycleState = PluginLifecycleState.BOUND

@@ -1,12 +1,14 @@
 package com.weartak.plugin.template.service
 
 import android.os.Bundle
+import android.os.Binder
 import android.util.Log
 import com.weartak.plugin.sdk.WearTakPluginContract
 import com.weartak.plugin.sdk.aidl.IWearTakHostCallback
 import com.weartak.plugin.sdk.aidl.IWearTakPlugin
 import com.weartak.plugin.sdk.aidl.IWearTakPluginControl
 import com.weartak.plugin.sdk.v2.aidl.IWearTakPluginHostControlV2
+import com.weartak.plugin.sdk.v3.aidl.IWearTakPluginHostControlV3
 import com.weartak.plugin.sdk.binder.PluginBinderErrorReporter
 import com.weartak.plugin.sdk.binder.PluginBinderGuard
 import com.weartak.plugin.sdk.binder.PluginHostNotifier
@@ -25,7 +27,7 @@ import com.weartak.plugin.sdk.model.SettingsSchemaParcel
 import com.weartak.plugin.sdk.validation.ContractValidationResult
 import com.weartak.plugin.sdk.validation.PluginMetadataValidator
 import com.weartak.plugin.sdk.validation.SettingsApplyValidator
-import com.weartak.plugin.appteamplate.BuildConfig
+import com.weartak.plugin.takgpt.BuildConfig
 
 /**
  * Canonical plugin binder reference: contract-first, validation-aware, minimal behavior.
@@ -33,9 +35,9 @@ import com.weartak.plugin.appteamplate.BuildConfig
  */
 class TemplatePluginBinder(
     private val lifecycle: PluginLifecycleMachine,
+    private val pluginDisplayName: String = "TAK GPT",
+    private val hostIdentityVerifier: (String, Int) -> Boolean = { _, _ -> false },
 ) : IWearTakPlugin.Stub() {
-
-    private val pluginDisplayName = "WearTAK Plugin App Template"
 
     private var hostCallback: IWearTakHostCallback? = null
     private var control: IWearTakPluginControl? = null
@@ -53,7 +55,7 @@ class TemplatePluginBinder(
 
     override fun getCapabilities(): PluginCapabilitiesParcel {
         log("getCapabilities")
-        return TemplatePluginRuntime.getCapabilities(hostedMainUi = true, externalMainActivity = true)
+        return TemplatePluginRuntime.getCapabilities(hostedMainUi = false, externalMainActivity = true)
     }
 
     override fun getApiVersion(): Int {
@@ -96,10 +98,23 @@ class TemplatePluginBinder(
             }
             control = pluginControl
             controlV2 = pluginControlV2
-            TemplatePluginRuntime.attachHost(init, pluginControl, pluginControlV2, hostCallback)
+            val callingUid = Binder.getCallingUid()
+            val trustedIdentity = init != null && init.hostUid == callingUid &&
+                hostIdentityVerifier(init.hostPackageName, callingUid)
+            TemplatePluginRuntime.attachHost(init, pluginControl, pluginControlV2, hostCallback, trustedIdentity)
             logTransition(lifecycle.dispatch(PluginLifecycleEvent.INITIALIZED))
             TemplatePluginRuntime.updateLifecycle(lifecycle.snapshot())
         }
+    }
+
+    override fun initializePluginV3(
+        init: PluginInitParcel?,
+        pluginControl: IWearTakPluginControl?,
+        pluginControlV2: IWearTakPluginHostControlV2?,
+        pluginControlV3: IWearTakPluginHostControlV3?,
+    ) {
+        log("initializePluginV3")
+        initializePluginV2(init, pluginControl, pluginControlV2)
     }
 
     override fun startPlugin() {
@@ -110,8 +125,6 @@ class TemplatePluginBinder(
         ) {
             logTransition(lifecycle.dispatch(PluginLifecycleEvent.HOST_STARTED))
             TemplatePluginRuntime.updateLifecycle(lifecycle.snapshot())
-            val outcome = TemplatePluginRuntime.runHelloWorldDemo()
-            log("startup hello-world outcome success=${outcome.success} message=${outcome.message}")
         }
     }
 
@@ -222,6 +235,8 @@ class TemplatePluginBinder(
             Log.d(TAG, "invokeMainUiAction outcome=${outcome.actionId} success=${outcome.success} message=${outcome.message}")
         }
     }
+
+    override fun buildPliDetails(snapshot: Bundle?): Bundle = Bundle()
 
     private fun performRestartLifecycleTransition() {
         val wasRunning = lifecycle.snapshot() == PluginLifecycleState.RUNNING

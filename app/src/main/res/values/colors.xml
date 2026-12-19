@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tak_gpt_background">#060B0A</color>
+    <color name="tak_gpt_surface">#18221E</color>
+    <color name="tak_gpt_accent">#7DE0B5</color>
+    <color name="tak_gpt_text">#F2F7F4</color>
+    <color name="tak_gpt_secondary">#A1B3AA</color>
+    <color name="tak_gpt_warning">#FFD0A8</color>
+</resources>

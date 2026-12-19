@@ -4,7 +4,7 @@ import android.os.Bundle
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.weartak.plugin.sdk.WearTakPluginContract
-import com.weartak.plugin.appteamplate.R
+import com.weartak.plugin.takgpt.R
 
 class TemplateMainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

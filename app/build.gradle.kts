@@ -4,21 +4,35 @@ plugins {
 }
 
 android {
-    namespace = "com.weartak.plugin.appteamplate"
+    namespace = "com.weartak.plugin.takgpt"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.weartak.plugin.appteamplate"
+        applicationId = "com.weartak.plugin.takgpt"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-app-template"
+        val baseVersionCode = 590
+        val baseVersionName = "5.9.0"
+        val ciPipelineIid = System.getenv("CI_PIPELINE_IID")?.toIntOrNull()
+        if (ciPipelineIid != null) {
+            if (ciPipelineIid !in 0..9999) {
+                throw GradleException("CI_PIPELINE_IID $ciPipelineIid exceeds the versionCode pipeline range (0-9999).")
+            }
+            val sha = System.getenv("CI_COMMIT_SHORT_SHA") ?: "local"
+            versionCode = baseVersionCode * 10000 + ciPipelineIid
+            versionName = "$baseVersionName-p$ciPipelineIid+$sha"
+        } else {
+            versionCode = baseVersionCode
+            versionName = baseVersionName
+        }
+        base.archivesName.set("TAK-GPT-$baseVersionName-$versionCode")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
+            applicationIdSuffix = ".dev"
         }
         release {
             isMinifyEnabled = false
@@ -60,6 +74,8 @@ dependencies {
     releaseImplementation(files("libs/weartak-plugin-sdk-release.aar"))
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("com.alphacephei:vosk-android:0.3.75")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
 }

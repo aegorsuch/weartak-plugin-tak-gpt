@@ -6,6 +6,7 @@ import android.util.Log
 import com.weartak.plugin.takgpt.VoiceCommandCatalogLoad
 import com.weartak.plugin.takgpt.VoiceCommandClient
 import com.weartak.plugin.takgpt.VoiceCommandInvocation
+import com.weartak.plugin.takgpt.VoiceLogShareClient
 import com.weartak.plugin.sdk.aidl.IWearTakHostCallback
 import com.weartak.plugin.sdk.aidl.IWearTakMapLayerControl
 import com.weartak.plugin.sdk.aidl.IWearTakPluginControl
@@ -16,6 +17,7 @@ import com.weartak.plugin.sdk.commands.confirmation.v1.VoiceCommandConfirmationC
 import com.weartak.plugin.sdk.commands.v1.VoiceCommandContractV1
 import com.weartak.plugin.sdk.commands.v1.VoiceCommandRequestV1
 import com.weartak.plugin.sdk.commands.v1.VoiceCommandV1
+import com.weartak.plugin.sdk.logshare.v1.LogShareContractV1
 import com.weartak.plugin.sdk.model.AlertRequestParcel
 import com.weartak.plugin.sdk.model.CepRuleEventParcel
 import com.weartak.plugin.sdk.model.CepRuleOperation
@@ -139,6 +141,9 @@ object TemplatePluginRuntime {
 
     @Volatile
     private var voiceCommandClient: VoiceCommandClient? = null
+
+    @Volatile
+    private var voiceLogShareClient: VoiceLogShareClient? = null
 
     @Volatile
     private var lifecycleState: PluginLifecycleState = PluginLifecycleState.BOUND
@@ -350,6 +355,13 @@ object TemplatePluginRuntime {
         trustedHostIdentity: Boolean = false,
     ) {
         synchronized(lock) {
+            voiceLogShareClient = if (trustedHostIdentity && init != null) {
+                LogShareContractV1.fromHostExtras(init.hostExtras)?.let {
+                    VoiceLogShareClient(it, init.hostPackageName, init.hostUid)
+                }
+            } else {
+                null
+            }
             voiceCommandClient = init?.hostExtras?.let { extras ->
                 VoiceCommandContractV1.fromHostExtras(extras)?.let { host ->
                     VoiceCommandClient(
@@ -388,12 +400,18 @@ object TemplatePluginRuntime {
             pluginControlV2 = null
             hostCallback = null
             voiceCommandClient = null
+            voiceLogShareClient = null
             lastActionMessage = "host detached"
         }
         notifyObservers()
     }
 
     fun isChatDispatchAvailable(): Boolean = false
+
+    internal fun voiceLogShareClient(): VoiceLogShareClient? = voiceLogShareClient
+
+    internal fun isCurrentVoiceLogShareClient(client: VoiceLogShareClient): Boolean =
+        voiceLogShareClient === client
 
     fun loadVoiceCommandCatalog(shouldContinue: () -> Boolean = { true }): VoiceCommandCatalogLoad {
         val client = voiceCommandClient
@@ -955,6 +973,7 @@ object TemplatePluginRuntime {
             pluginControl = null
             pluginControlV2 = null
             voiceCommandClient = null
+            voiceLogShareClient = null
             hostPackageName = null
             hostUid = null
             lifecycleState = PluginLifecycleState.BOUND

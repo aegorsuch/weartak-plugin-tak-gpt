@@ -8,6 +8,8 @@ import android.content.IntentSender
 import android.content.res.ColorStateList
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.text.Editable
@@ -38,6 +40,7 @@ import com.weartak.plugin.sdk.commands.v1.VoiceCommandContractV1
 import com.weartak.plugin.sdk.commands.v1.VoiceCommandRequestV1
 import com.weartak.plugin.sdk.commands.v1.VoiceCommandResultV1
 import com.weartak.plugin.sdk.commands.v1.VoiceCommandV1
+import com.weartak.plugin.sdk.logshare.v1.LogShareContractV1 as LogShare
 import com.weartak.plugin.template.service.TemplatePluginRuntime
 import com.weartak.plugin.template.service.TemplatePluginSnapshotObserver
 import java.io.IOException
@@ -54,6 +57,15 @@ class MainActivity : AppCompatActivity() {
         val spec: VoiceCommandSpec,
         val diagnosticId: String? = null,
         val arguments: LinkedHashMap<String, VoiceCommandArgumentV1> = linkedMapOf(),
+    )
+
+    private data class PendingLogShare(
+        val client: VoiceLogShareClient,
+        val requestId: String,
+        var reviewLaunched: Boolean = false,
+        var reviewPromptShown: Boolean = false,
+        var lastPollAt: Long = -LogShare.MIN_POLL_INTERVAL_MS,
+        var polling: Boolean = false,
     )
 
     private lateinit var transcriptView: TextView
@@ -93,6 +105,10 @@ class MainActivity : AppCompatActivity() {
     private var conversationTranscript = ""
     private var localCommandListText: String? = null
     private val voiceDiagnosticLog by lazy { VoiceDiagnosticLog(applicationContext) }
+    private val logShareHandler = Handler(Looper.getMainLooper())
+    private var pendingLogShare: PendingLogShare? = null
+    private var logShareStaging = false
+    private val pollLogShare = Runnable { pollVoiceLogShare() }
     private val snapshotObserver = TemplatePluginSnapshotObserver {
         runOnUiThread { renderChatRouteStatus() }
     }
@@ -117,6 +133,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
+        val appContext = applicationContext
+        thread(name = "tak-gpt-log-cleanup") { VoiceLogShareClient.cleanupStaleFiles(appContext) }
         composer.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -138,6 +156,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         activityStarted = false
+        logShareHandler.removeCallbacks(pollLogShare)
+        pendingLogShare?.takeUnless { it.reviewLaunched }?.let { share ->
+            pendingLogShare = null
+            setStatus(R.string.voice_log_contact_interrupted)
+            thread(name = "tak-gpt-log-cancel") {
+                if (share.client.cancel(share.requestId) != LogShare.OK) {
+                    Log.w(TAG, "Log-share cancellation could not be confirmed")
+                }
+            }
+        }
         recordVoiceOutcome(pendingVoiceCommand?.diagnosticId, R.string.voice_log_cancelled)
         pendingVoiceCommand = null
         releaseOfflineSpeech()
@@ -148,15 +176,18 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        scheduleVoiceLogSharePoll()
     }
 
     override fun onPause() {
         activityResumed = false
         activityGeneration++
+        if (logShareStaging) setStatus(R.string.voice_log_contact_interrupted)
         super.onPause()
     }
 
     override fun onDestroy() {
+        logShareHandler.removeCallbacks(pollLogShare)
         releaseOfflineSpeech()
         modelExecutor.shutdownNow()
         super.onDestroy()
@@ -1194,6 +1225,7 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.voice_log_view),
             getString(R.string.voice_log_share),
             getString(R.string.voice_log_clear),
+            getString(R.string.voice_log_share_contact),
         )
         val title = TextView(this).apply {
             setText(if (enabled) R.string.voice_log_title_on else R.string.voice_log_title_off)
@@ -1208,6 +1240,7 @@ class MainActivity : AppCompatActivity() {
                     0 -> showVoiceLog()
                     1 -> shareVoiceLog()
                     2 -> confirmClearVoiceLog()
+                    3 -> shareVoiceLogToContact()
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -1243,6 +1276,184 @@ class MainActivity : AppCompatActivity() {
         } catch (_: ActivityNotFoundException) {
             setStatus(R.string.voice_log_share_unavailable)
         }
+    }
+
+    private fun shareVoiceLogToContact() {
+        if (pendingLogShare != null || logShareStaging) {
+            setStatus(R.string.voice_log_share_in_progress)
+            return
+        }
+        val client = TemplatePluginRuntime.voiceLogShareClient()
+        if (client == null) {
+            setStatus(R.string.voice_log_contact_unavailable)
+            return
+        }
+        val text = voiceLogText() ?: return
+        val generation = activityGeneration
+        logShareStaging = true
+        setStatus(R.string.voice_log_contact_staging)
+        thread(name = "tak-gpt-log-stage") {
+            val result = client.stage(applicationContext, text) {
+                isCurrentAction(generation) && TemplatePluginRuntime.isCurrentVoiceLogShareClient(client)
+            }
+            val cancelled = result is VoiceLogShareResult.Staged &&
+                (!isCurrentAction(generation) || !TemplatePluginRuntime.isCurrentVoiceLogShareClient(client))
+            if (cancelled) {
+                client.cancel(result.requestId)
+            }
+            runOnUiThread {
+                logShareStaging = false
+                if (!isCurrentAction(generation) || !TemplatePluginRuntime.isCurrentVoiceLogShareClient(client)) {
+                    if (!cancelled && result is VoiceLogShareResult.Staged) {
+                        thread(name = "tak-gpt-log-cancel") { client.cancel(result.requestId) }
+                    }
+                    return@runOnUiThread
+                }
+                when (result) {
+                    is VoiceLogShareResult.Staged -> {
+                        pendingLogShare = PendingLogShare(client, result.requestId)
+                        scheduleVoiceLogSharePoll()
+                    }
+                    is VoiceLogShareResult.Failed -> setStatus(result.message)
+                    else -> setStatus(R.string.voice_log_contact_error)
+                }
+            }
+        }
+    }
+
+    private fun scheduleVoiceLogSharePoll() {
+        val share = pendingLogShare ?: return
+        if (!activityResumed || share.polling) return
+        logShareHandler.removeCallbacks(pollLogShare)
+        val delay = (share.lastPollAt + LogShare.MIN_POLL_INTERVAL_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+        logShareHandler.postDelayed(pollLogShare, delay)
+    }
+
+    private fun pollVoiceLogShare() {
+        val share = pendingLogShare ?: return
+        if (!activityResumed || share.polling) return
+        if (!TemplatePluginRuntime.isCurrentVoiceLogShareClient(share.client)) {
+            pendingLogShare = null
+            setStatus(R.string.voice_log_contact_disconnected)
+            return
+        }
+        share.polling = true
+        share.lastPollAt = SystemClock.elapsedRealtime()
+        thread(name = "tak-gpt-log-status") {
+            val result = if (activityResumed && TemplatePluginRuntime.isCurrentVoiceLogShareClient(share.client)) {
+                share.client.status(share.requestId)
+            } else {
+                null
+            }
+            runOnUiThread {
+                share.polling = false
+                if (pendingLogShare !== share || !activityResumed) return@runOnUiThread
+                if (result == null) {
+                    scheduleVoiceLogSharePoll()
+                    return@runOnUiThread
+                }
+                if (!TemplatePluginRuntime.isCurrentVoiceLogShareClient(share.client)) {
+                    pendingLogShare = null
+                    setStatus(R.string.voice_log_contact_disconnected)
+                    return@runOnUiThread
+                }
+                when (result) {
+                    is VoiceLogShareResult.Failed -> {
+                        pendingLogShare = null
+                        setStatus(result.message)
+                    }
+                    is VoiceLogShareResult.Status -> when (result.state) {
+                        LogShare.STAGING -> setStatus(R.string.voice_log_contact_staging)
+                        LogShare.READY -> {
+                            if (!share.reviewLaunched && !share.reviewPromptShown) showLogReviewPrompt(share)
+                        }
+                        LogShare.REVIEWING -> setStatus(R.string.voice_log_contact_reviewing)
+                        LogShare.SENDING -> setStatus(R.string.voice_log_contact_sending)
+                        LogShare.RECEIVED -> finishVoiceLogShare(R.string.voice_log_contact_received)
+                        LogShare.REJECTED -> finishVoiceLogShare(R.string.voice_log_contact_rejected)
+                        LogShare.UNCONFIRMED -> finishVoiceLogShare(R.string.voice_log_contact_unconfirmed)
+                        LogShare.TRANSFER_FAILED -> finishVoiceLogShare(R.string.voice_log_contact_failed)
+                        LogShare.CANCELLED -> finishVoiceLogShare(R.string.voice_log_contact_cancelled)
+                        LogShare.STAGE_EXPIRED -> finishVoiceLogShare(R.string.voice_log_contact_expired)
+                    }
+                    else -> finishVoiceLogShare(R.string.voice_log_contact_error)
+                }
+                scheduleVoiceLogSharePoll()
+            }
+        }
+    }
+
+    private fun showLogReviewPrompt(share: PendingLogShare) {
+        share.reviewPromptShown = true
+        AlertDialog.Builder(this)
+            .setMessage(R.string.voice_log_contact_ready)
+            .setPositiveButton(R.string.voice_log_contact_review) { _, _ -> requestLogReview(share) }
+            .setNegativeButton(android.R.string.cancel) { _, _ -> cancelLogShare(share) }
+            .setOnCancelListener { cancelLogShare(share) }
+            .show()
+    }
+
+    private fun requestLogReview(share: PendingLogShare) {
+        if (pendingLogShare !== share || !activityResumed) return
+        val generation = activityGeneration
+        thread(name = "tak-gpt-log-review") {
+            val result = if (isCurrentAction(generation) && TemplatePluginRuntime.isCurrentVoiceLogShareClient(share.client)) {
+                share.client.review(share.requestId)
+            } else {
+                null
+            }
+            runOnUiThread {
+                if (pendingLogShare !== share || !isCurrentAction(generation) ||
+                    !TemplatePluginRuntime.isCurrentVoiceLogShareClient(share.client)
+                ) return@runOnUiThread
+                when (result) {
+                    is VoiceLogShareResult.Review -> {
+                        if (SystemClock.elapsedRealtime() >= result.expiresAt) {
+                            finishVoiceLogShare(R.string.voice_log_contact_expired)
+                            return@runOnUiThread
+                        }
+                        try {
+                            share.reviewLaunched = true
+                            startIntentSender(result.intent.intentSender, null, 0, 0, 0)
+                            setStatus(R.string.voice_log_contact_reviewing)
+                        } catch (_: IntentSender.SendIntentException) {
+                            share.reviewLaunched = false
+                            cancelLogShare(share)
+                            setStatus(R.string.voice_log_contact_error)
+                        } catch (_: SecurityException) {
+                            share.reviewLaunched = false
+                            cancelLogShare(share)
+                            setStatus(R.string.voice_log_contact_error)
+                        }
+                    }
+                    is VoiceLogShareResult.Failed -> {
+                        pendingLogShare = null
+                        setStatus(result.message)
+                    }
+                    else -> finishVoiceLogShare(R.string.voice_log_contact_error)
+                }
+            }
+        }
+    }
+
+    private fun cancelLogShare(share: PendingLogShare) {
+        if (pendingLogShare !== share) return
+        pendingLogShare = null
+        logShareHandler.removeCallbacks(pollLogShare)
+        thread(name = "tak-gpt-log-cancel") {
+            val code = share.client.cancel(share.requestId)
+            runOnUiThread {
+                if (activityResumed && pendingLogShare == null && !logShareStaging) {
+                    setStatus(if (code == LogShare.OK) R.string.voice_log_contact_cancelled else R.string.voice_log_contact_disconnected)
+                }
+            }
+        }
+    }
+
+    private fun finishVoiceLogShare(message: Int) {
+        pendingLogShare = null
+        logShareHandler.removeCallbacks(pollLogShare)
+        setStatus(message)
     }
 
     private fun confirmClearVoiceLog() {

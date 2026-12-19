@@ -103,8 +103,11 @@ never replace the TAK.gov-signed rolling release. Run
 `.\scripts\publish-local-dev.ps1` from a checkout whose source commit exists on the GitHub
 mirror. It builds the debug variant with the local Android SDK, then uploads the APK and
 SHA-256 file to a uniquely tagged prerelease. The upload requires GitHub CLI authentication
-with release-write access to `aegorsuch/weartak-plugin-tak-gpt`. Debug APKs use a local
-debug signing key and require a matching WearTAK development host.
+with release-write access to `aegorsuch/weartak-plugin-tak-gpt`. Debug APKs use the
+WearTAK Dev signing key and require a matching WearTAK development host. Set
+`WEARTAK_DEBUG_KEYSTORE_FILE`, `WEARTAK_DEBUG_STORE_PASSWORD`, `WEARTAK_DEBUG_KEY_ALIAS`,
+and `WEARTAK_DEBUG_KEY_PASSWORD` before publishing. The publisher rejects dirty source and
+APKs without the expected Dev signer or watch ABI.
 The debug manifest uses the WearTAK development host's signature permission, avoiding duplicate
 permission ownership when multiple development plugins are installed.
 

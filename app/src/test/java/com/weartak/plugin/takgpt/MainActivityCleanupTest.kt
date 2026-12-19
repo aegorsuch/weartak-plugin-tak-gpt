@@ -118,6 +118,40 @@ class MainActivityCleanupTest {
     }
 
     @Test
+    @Config(sdk = [34], shadows = [VoiceDiagnosticLogTest.AtomicFileRenameShadow::class])
+    fun contactSharingDoesNotFallbackWhenHostCapabilityIsUnavailable() {
+        val controller = startedWithoutSpeechModel()
+        val activity = controller.get()
+        try {
+            val button = descendants(activity.window.decorView).filterIsInstance<Switch>().single()
+            button.performLongClick()
+            val menu = ShadowDialog.getLatestDialog() as AlertDialog
+            menu.listView.performItemClick(null, 3, 3)
+            val status = MainActivity::class.java.getDeclaredField("statusView")
+                .apply { isAccessible = true }.get(activity) as TextView
+            assertEquals(activity.getString(R.string.voice_log_contact_unavailable), status.text.toString())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun backgroundingWhileLogStagesDoesNotLeavePreparingStatus() {
+        val controller = startedWithoutSpeechModel()
+        val activity = controller.get()
+        try {
+            MainActivity::class.java.getDeclaredField("logShareStaging")
+                .apply { isAccessible = true }.setBoolean(activity, true)
+            controller.pause()
+            val status = MainActivity::class.java.getDeclaredField("statusView")
+                .apply { isAccessible = true }.get(activity) as TextView
+            assertEquals(activity.getString(R.string.voice_log_contact_interrupted), status.text.toString())
+        } finally {
+            controller.stop().destroy()
+        }
+    }
+
+    @Test
     fun listeningButton_usesIconAndAccessibleReleaseHint() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).create()
         try {

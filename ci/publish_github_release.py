@@ -266,6 +266,7 @@ def publish(api, state, apk, digest, version, code, *, asset_prefix):
         f"- GitLab project: **{state['project_path']}**\n"
         f"- Pipeline: **{state['pipeline_id']}** ({state['pipeline_url']})\n"
         f"- Source commit: `{state['source_sha']}`\n"
+        f"- [SDK sources and notices](https://github.com/{GITHUB_REPOSITORY}/blob/{state['source_sha']}/SDK_SOURCES.md)\n"
         f"- SHA256: `{digest}`\n\n"
         f"<!-- {MARKER} {json.dumps(state, sort_keys=True)} -->"
     )

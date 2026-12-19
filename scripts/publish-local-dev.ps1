@@ -96,6 +96,7 @@ try {
         "Not production-signed; use only with a compatible WearTAK development host."
         ""
         "Source commit: $sourceSha"
+        "SDK sources and notices: https://github.com/$githubRepository/blob/$sourceSha/SDK_SOURCES.md"
         "Local worktree was clean during the build."
         "APK version: $version"
         "SHA256: $digest"

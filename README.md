@@ -137,6 +137,9 @@ This repository uses the conventional Android application structure:
 - `app/src/` — plugin source, manifest, resources, assets, and tests
 - `app/libs/` — bundled WearTAK SDK AAR artifacts
 
+See [SDK_SOURCES.md](SDK_SOURCES.md) for the corresponding SDK and transport-overlay
+sources and AAR hashes.
+
 The launcher icon uses TAK GPT's existing icon from
 [raytheonbbn/tak-gpt](https://github.com/raytheonbbn/tak-gpt/blob/main/tak-plugin-ui/public/tak-gpt-icon.png);
 preserve the upstream GPL-3.0 license.

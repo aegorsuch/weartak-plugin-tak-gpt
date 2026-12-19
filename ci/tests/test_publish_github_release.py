@@ -196,6 +196,11 @@ class PublisherTests(unittest.TestCase):
                 self.assertIn("**5.8.4-p34+abcdef12**", release["body"])
                 self.assertIn("**5840034**", release["body"])
                 self.assertIn(digest, release["body"])
+                self.assertIn(
+                    f"https://github.com/{GITHUB_REPOSITORY}/blob/"
+                    f"{self.env['CI_COMMIT_SHA']}/SDK_SOURCES.md",
+                    release["body"],
+                )
 
 
 if __name__ == "__main__":

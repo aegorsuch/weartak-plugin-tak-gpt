@@ -23,7 +23,7 @@ async function createReleaseTestIssue({ github, context, core, tester, releaseTa
     }));
   } else {
     if (!releaseTag) {
-      throw new Error('Set repository variable GITHUB_RELEASE_TAG for manual verification.');
+      throw new Error('Set repository variable RELEASE_TESTING_TAG for manual verification.');
     }
     ({ data: release } = await github.rest.repos.getReleaseByTag({
       owner,

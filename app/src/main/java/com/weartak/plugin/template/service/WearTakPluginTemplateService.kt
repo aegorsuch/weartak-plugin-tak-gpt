@@ -8,6 +8,7 @@ import com.weartak.plugin.sdk.binder.PluginRulesAssetLoader
 import com.weartak.plugin.sdk.lifecycle.PluginLifecycleEvent
 import com.weartak.plugin.sdk.lifecycle.PluginLifecycleMachine
 import com.weartak.plugin.sdk.lifecycle.PluginLifecycleTransition
+import com.weartak.plugin.takgpt.R
 
 /**
  * Exported entry point for host binding. Action and permission: [com.weartak.plugin.sdk.WearTakPluginContract].
@@ -15,7 +16,11 @@ import com.weartak.plugin.sdk.lifecycle.PluginLifecycleTransition
 class WearTakPluginTemplateService : Service() {
 
     private val lifecycle = PluginLifecycleMachine()
-    private val binder by lazy { TemplatePluginBinder(lifecycle) }
+    private val binder by lazy {
+        TemplatePluginBinder(lifecycle, getString(R.string.plugin_display_name)) { packageName, uid ->
+            packageManager.getPackagesForUid(uid)?.contains(packageName) == true
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()

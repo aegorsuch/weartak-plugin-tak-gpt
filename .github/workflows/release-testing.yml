@@ -27,11 +27,11 @@ jobs:
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         env:
           RELEASE_TESTER: ${{ vars.RELEASE_TESTER }}
-          GITHUB_RELEASE_TAG: ${{ vars.GITHUB_RELEASE_TAG }}
+          RELEASE_TESTING_TAG: ${{ vars.RELEASE_TESTING_TAG }}
         with:
           script: |
             const { createReleaseTestIssue } = require('./ci/release-testing/create_release_test_issue.cjs');
             await createReleaseTestIssue({
               github, context, core, tester: process.env.RELEASE_TESTER,
-              releaseTag: process.env.GITHUB_RELEASE_TAG,
+              releaseTag: process.env.RELEASE_TESTING_TAG,
             });

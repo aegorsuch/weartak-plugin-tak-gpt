@@ -1,4 +1,4 @@
-package com.weartak.plugin.appteamplate
+package com.weartak.plugin.takgpt
 
 object HostTarget {
     val hostPackageName: String?

@@ -1,9 +1,11 @@
 package com.weartak.plugin.template.service
 
 import android.os.Bundle
+import android.os.Binder
 import com.weartak.plugin.sdk.aidl.IWearTakHostCallback
 import com.weartak.plugin.sdk.aidl.IWearTakMapLayerControl
 import com.weartak.plugin.sdk.aidl.IWearTakPluginControl
+import com.weartak.plugin.sdk.MarkerContract
 import com.weartak.plugin.sdk.model.AlertRequestParcel
 import com.weartak.plugin.sdk.model.CotRequestParcel
 import com.weartak.plugin.sdk.lifecycle.PluginLifecycleEvent
@@ -14,6 +16,7 @@ import com.weartak.plugin.sdk.model.HostSettingsParcel
 import com.weartak.plugin.sdk.model.CotReadyEventParcel
 import com.weartak.plugin.sdk.model.PluginErrorCodes
 import com.weartak.plugin.sdk.model.PluginErrorParcel
+import com.weartak.plugin.sdk.model.PluginInitParcel
 import com.weartak.plugin.sdk.model.MapLayerCommandParcel
 import com.weartak.plugin.sdk.model.MarkerParcel
 import com.weartak.plugin.sdk.model.PluginLifecycleState
@@ -22,6 +25,17 @@ import com.weartak.plugin.sdk.model.SensorEventParcel
 import com.weartak.plugin.sdk.model.SharedBufferParcel
 import com.weartak.plugin.sdk.model.SettingsApplyMode
 import com.weartak.plugin.sdk.model.ToastRequestParcel
+import com.weartak.plugin.sdk.commands.confirmation.v1.IVoiceCommandConfirmationHostV1
+import com.weartak.plugin.sdk.commands.confirmation.v1.VoiceCommandConfirmationContractV1
+import com.weartak.plugin.sdk.commands.confirmation.v1.VoiceCommandConfirmationLaunchV1
+import com.weartak.plugin.sdk.commands.confirmation.v1.VoiceCommandPolicyV1
+import com.weartak.plugin.sdk.commands.v1.IVoiceCommandHostV1
+import com.weartak.plugin.sdk.commands.v1.VoiceCommandCatalogV1
+import com.weartak.plugin.sdk.commands.v1.VoiceCommandContractV1
+import com.weartak.plugin.sdk.commands.v1.VoiceCommandRequestV1
+import com.weartak.plugin.sdk.commands.v1.VoiceCommandResultV1
+import com.weartak.plugin.takgpt.VoiceCommandCatalogLoad
+import com.weartak.plugin.takgpt.BuildConfig
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,11 +86,190 @@ class TemplatePluginBinderTest {
     }
 
     @Test
-    fun capabilities_exposeLauncherAndHostedMainUi() {
+    fun capabilities_routeLauncherToExternalMainActivity() {
         val (_, b) = newBinderPair()
         val caps = b.getCapabilities()
-        assertTrue(caps.hostedMainUi)
+        assertFalse(caps.hostedMainUi)
         assertTrue(caps.externalMainActivity)
+        assertFalse(caps.hostedSettingsUi)
+    }
+
+    @Test
+    fun pluginInfo_usesConfiguredDisplayName() {
+        val lc = PluginLifecycleMachine()
+        lc.dispatch(PluginLifecycleEvent.BIND_ATTACHED)
+        val b = TemplatePluginBinder(lc, "TAK GPT Dev")
+        lifecycle = lc
+        binder = b
+
+        assertEquals("TAK GPT Dev", b.getPluginInfo().displayName)
+    }
+
+    @Test
+    fun pluginService_usesVariantLabelForWearTakMenu() {
+        val service = Robolectric.buildService(WearTakPluginTemplateService::class.java).create()
+        try {
+            val pluginBinder = service.get().onBind(null) as TemplatePluginBinder
+            assertEquals(if (BuildConfig.DEBUG) "TAK GPT Dev" else "TAK GPT", pluginBinder.getPluginInfo().displayName)
+        } finally {
+            service.destroy()
+        }
+    }
+
+    @Test
+    fun startPlugin_doesNotRunTemplateDemo() {
+        val (_, b) = newBinderPair()
+        driveToRunning(b, RecordingHostCallback())
+        assertEquals("idle", b.getMainUiState().getString("last_action"))
+    }
+
+    @Test
+    fun mainUiState_identifiesTakGptContactAndChatModes() {
+        val (_, b) = newBinderPair()
+        val state = b.getMainUiState()
+        assertEquals("TAK GPT", state.getString("kv_row1_value"))
+        assertEquals("Keyboard / hold to talk", state.getString("kv_row2_value"))
+        assertEquals("WearTAK chat route unavailable", state.getString("kv_row3_value"))
+    }
+
+    @Test
+    fun sendChatToTakGpt_doesNotBroadcastEvenWhenChatIsAdvertised() {
+        TemplatePluginRuntime.resetForTests()
+        val control = RecordingPluginControl()
+        TemplatePluginRuntime.attachHost(
+            PluginInitParcel(
+                hostPackageName = "com.aitech.weartak_civ",
+                hostUid = 123,
+                pluginIdExpected = "com.weartak.plugin.takgpt",
+                hostExtras = Bundle().apply { putBoolean("chatDispatchV1", true) },
+            ),
+            control,
+            null,
+            null,
+        )
+
+        val outcome = TemplatePluginRuntime.sendChatToTakGpt("  Status report?  ")
+
+        assertFalse(outcome.success)
+        assertTrue(outcome.message.contains("Message not sent"))
+        assertTrue(control.cotRequests.isEmpty())
+        assertFalse(TemplatePluginRuntime.isChatDispatchAvailable())
+    }
+
+    @Test
+    fun sendChatToTakGpt_doesNotSendWithoutHostCapability() {
+        TemplatePluginRuntime.resetForTests()
+        val control = RecordingPluginControl()
+        TemplatePluginRuntime.attachHost(
+            PluginInitParcel(
+                hostPackageName = "com.aitech.weartak_civ",
+                hostUid = 123,
+                pluginIdExpected = "com.weartak.plugin.takgpt",
+            ),
+            control,
+            null,
+            null,
+        )
+
+        val outcome = TemplatePluginRuntime.sendChatToTakGpt("Hello")
+
+        assertFalse(outcome.success)
+        assertTrue(control.cotRequests.isEmpty())
+    }
+
+    @Test
+    fun contextualCommandsRequireAuthenticatedHostUidAndPackage() {
+        var catalogCalls = 0
+        val commands = object : IVoiceCommandHostV1.Stub() {
+            override fun getCatalog(cursor: String?): VoiceCommandCatalogV1 {
+                catalogCalls++
+                return VoiceCommandCatalogV1(code = VoiceCommandContractV1.OK, revision = "rev-1")
+            }
+            override fun invoke(request: VoiceCommandRequestV1) =
+                VoiceCommandResultV1(request.requestId, request.commandId, VoiceCommandContractV1.FAILED)
+        }
+        val confirmation = object : IVoiceCommandConfirmationHostV1.Stub() {
+            override fun enableInContext() = VoiceCommandConfirmationContractV1.OK
+            override fun getPolicy(commandId: String, catalogRevision: String) =
+                VoiceCommandPolicyV1(commandId, catalogRevision, VoiceCommandConfirmationContractV1.NOT_FOUND)
+            override fun getLaunch(requestId: String) =
+                VoiceCommandConfirmationLaunchV1(requestId, VoiceCommandConfirmationContractV1.NOT_FOUND)
+        }
+        val extras = Bundle().apply {
+            putInt(VoiceCommandContractV1.EXTRA_VERSION, VoiceCommandContractV1.VERSION)
+            putBinder(VoiceCommandContractV1.EXTRA_CONTROL, commands)
+            putInt(VoiceCommandConfirmationContractV1.EXTRA_VERSION, VoiceCommandConfirmationContractV1.VERSION)
+            putBinder(VoiceCommandConfirmationContractV1.EXTRA_CONTROL, confirmation)
+        }
+        fun attach(hostUid: Int, identityValid: Boolean): VoiceCommandCatalogLoad {
+            val lc = PluginLifecycleMachine()
+            lc.dispatch(PluginLifecycleEvent.BIND_ATTACHED)
+            val plugin = TemplatePluginBinder(lc, "TAK GPT") { _, _ -> identityValid }
+            plugin.initializePluginV2(
+                PluginInitParcel(
+                    hostPackageName = "com.example.host", hostUid = hostUid,
+                    pluginIdExpected = "com.weartak.plugin.takgpt.dev", hostExtras = extras,
+                ),
+                null, null,
+            )
+            return TemplatePluginRuntime.loadVoiceCommandCatalog()
+        }
+
+        assertTrue(attach(Binder.getCallingUid(), false) is VoiceCommandCatalogLoad.Failed)
+        assertTrue(attach(Binder.getCallingUid() + 1, true) is VoiceCommandCatalogLoad.Failed)
+        assertEquals(0, catalogCalls)
+        assertTrue(attach(Binder.getCallingUid(), true) is VoiceCommandCatalogLoad.Ready)
+        assertEquals(1, catalogCalls)
+    }
+
+    @Test
+    fun publishFriendlyMarker_usesValidatedCoordinatesAndFriendlyType() {
+        TemplatePluginRuntime.resetForTests()
+        val control = RecordingPluginControl()
+        TemplatePluginRuntime.attachHost(
+            PluginInitParcel(
+                hostPackageName = "com.aitech.weartak_civ",
+                hostUid = 123,
+                pluginIdExpected = "com.weartak.plugin.takgpt",
+            ),
+            control,
+            null,
+            null,
+        )
+
+        val outcome = TemplatePluginRuntime.publishFriendlyMarker(34.0522, -118.2437)
+
+        assertTrue(outcome.success)
+        val marker = control.markerRequests.single()
+        assertEquals("Friendly", marker.title)
+        assertEquals("a-f-G", marker.attributes.getString(MarkerContract.ATTR_MARKER_TYPE))
+        assertEquals(34.0522, marker.attributes.getDouble(MarkerContract.ATTR_LAT), 0.000001)
+        assertEquals(-118.2437, marker.attributes.getDouble(MarkerContract.ATTR_LON), 0.000001)
+        assertEquals(
+            "friendly marker requested; delivery unconfirmed",
+            outcome.message,
+        )
+    }
+
+    @Test
+    fun publishFriendlyMarker_rejectsInvalidCoordinates() {
+        TemplatePluginRuntime.resetForTests()
+        val control = RecordingPluginControl()
+        TemplatePluginRuntime.attachHost(
+            PluginInitParcel(
+                hostPackageName = "com.aitech.weartak_civ",
+                hostUid = 123,
+                pluginIdExpected = "com.weartak.plugin.takgpt",
+            ),
+            control,
+            null,
+            null,
+        )
+
+        val outcome = TemplatePluginRuntime.publishFriendlyMarker(91.0, 0.0)
+
+        assertFalse(outcome.success)
+        assertTrue(control.markerRequests.isEmpty())
     }
 
     @Test
@@ -226,7 +419,7 @@ class TemplatePluginBinderTest {
         assertEquals(0, b.getStatus().detailCode)
         assertEquals(listOf("settings", "main", "status"), cb.notificationOrder)
         assertFalse(b.getSettingsValues().getBoolean("enable_stream"))
-        assertEquals("off", b.getMainUiState().getString("kv_row1_value"))
+        assertEquals("TAK GPT", b.getMainUiState().getString("kv_row1_value"))
     }
 
     @Test
@@ -371,15 +564,21 @@ class TemplatePluginBinderTest {
 
         val registerCalls = mutableListOf<RegisterCall>()
         val unregisterCalls = mutableListOf<Pair<String, String>>()
+        val cotRequests = mutableListOf<CotRequestParcel>()
+        val markerRequests = mutableListOf<MarkerParcel>()
         val mapLayerControl = RecordingMapLayerControl()
 
-        override fun requestCotDispatch(request: CotRequestParcel?) = Unit
+        override fun requestCotDispatch(request: CotRequestParcel?) {
+            if (request != null) cotRequests += request
+        }
 
         override fun requestAlert(request: AlertRequestParcel?) = Unit
 
         override fun requestToast(request: ToastRequestParcel?) = Unit
 
-        override fun requestMarkerPublish(marker: MarkerParcel?) = Unit
+        override fun requestMarkerPublish(marker: MarkerParcel?) {
+            if (marker != null) markerRequests += marker
+        }
 
         override fun requestMarkerUpdate(marker: MarkerParcel?) = Unit
 

@@ -27,13 +27,16 @@ With a compatible host, `What time is it?` and `What is Zulu time?` read the dev
 is a one-based geometry index; the total includes control vertices, not only checkpoints.
 Marker drops also accept `Drop Friendly 2525D at my location with title Pizza` and
 `Drop 2525D point at my location with title Pizza`; the latter defaults to Friendly.
-`Drop point` or `Drop friendly at me` requests a Friendly point titled `Point` through WearTAK's command catalog.
+`Drop point`, `Place a point`, `Call a point`, or `Drop friendly at me` requests a Friendly point titled `Point`
+through WearTAK's command catalog. Requests such as `Call a hostile marker named Gate` preserve type and title.
 Title can be any non-empty spoken text. Marker affiliations are limited to Friendly, Unknown,
 Hostile, and Neutral; `2525D` does not select an arbitrary symbol code.
-`Clear recent point` targets the most recent local marker; `Clear point labeled Pizza` targets
+`Clear recent point` targets the most recent local marker; `Clear point labeled Pizza` or
+`Remove the marker named Pizza` targets
 an exact, unambiguous title. Both require WearTAK confirmation. Manual alerts use saved labels
 and also require WearTAK confirmation. Unmatched commands are not dispatched as chat.
-Navigation can open supported WearTAK screens and, with a compatible host, connected plugins.
+Navigation can open supported WearTAK screens and, with a compatible host, connected plugins
+by their catalog names, such as `Open Example Tool`.
 Voice logging is opt-in; hold the Logs toggle to view, share, or clear recognized phrases and outcomes.
 
 ## Status

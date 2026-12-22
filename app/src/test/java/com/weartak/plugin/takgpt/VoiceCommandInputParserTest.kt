@@ -124,6 +124,43 @@ class VoiceCommandInputParserTest {
     }
 
     @Test
+    fun naturalReadOnlyQueryAliasesUseOnlyMatchingHostCommands() {
+        val commands = listOf(
+            command("builtin.query.time_local", "WearTAK", "Time (Local)")
+                .copy(readOnly = true, outputs = listOf(input("value", VoiceCommandValueType.STRING))),
+            command("builtin.query.time_utc", "WearTAK", "Time (UTC)")
+                .copy(readOnly = true, outputs = listOf(input("value", VoiceCommandValueType.STRING))),
+            command("builtin.query.route_point", "WearTAK", "Current route target point")
+                .copy(readOnly = true, outputs = listOf(input("value", VoiceCommandValueType.LONG))),
+            command("builtin.query.route_point_count", "WearTAK", "Total route points")
+                .copy(readOnly = true, outputs = listOf(input("value", VoiceCommandValueType.LONG))),
+        )
+        val phrases = mapOf(
+            "What's the local time?" to 0,
+            "Whats the local time" to 0,
+            "What is the time in UTC?" to 1,
+            "What's the time in UTC?" to 1,
+            "Whats the time in UTC" to 1,
+            "What's the time in Zulu?" to 1,
+            "Whats the time in Zulu" to 1,
+            "What is my route target point?" to 2,
+            "What's my route target point?" to 2,
+            "Whats my route target point" to 2,
+            "How many points are in my route?" to 3,
+        )
+        for ((phrase, index) in phrases) {
+            assertTrue(VoiceCommandInputParser.looksLikeReadOnlyQuery(phrase))
+            assertEquals(VoiceCommandSelection.Selected(commands[index]), VoiceCommandInputParser.select(phrase, commands))
+            assertEquals(VoiceCommandSelection.NotFound, VoiceCommandInputParser.select(phrase, emptyList()))
+            assertEquals(
+                VoiceCommandSelection.NotFound,
+                VoiceCommandInputParser.select(phrase, listOf(commands[index].copy(readOnly = false))),
+            )
+        }
+        assertFalse(VoiceCommandInputParser.looksLikeReadOnlyQuery("How many points are left on my route?"))
+    }
+
+    @Test
     fun selectParsesMarkerTypeAndFreeFormTitleFromSingleUtterance() {
         val command = command("builtin.marker.drop_at_location", "WearTAK", "Drop marker at my location")
             .copy(inputs = listOf(
@@ -181,6 +218,30 @@ class VoiceCommandInputParserTest {
             assertTrue(VoiceCommandInputParser.looksLikeMarkerCommand(utterance))
         }
         assertFalse(VoiceCommandInputParser.looksLikeMarkerCommand("tell me about markers"))
+    }
+
+    @Test
+    fun pointAlternatesResolveOnlyToHostMarkerCommand() {
+        val marker = command("builtin.marker.drop_at_location", "WearTAK", "Drop marker at my location")
+            .copy(inputs = listOf(input("type", VoiceCommandValueType.STRING), input("title", VoiceCommandValueType.STRING)))
+        for (phrase in listOf("call a point", "please place a point", "could you drop a marker at me")) {
+            assertEquals(
+                VoiceCommandSelection.Selected(marker, mapOf("type" to "Friendly", "title" to "Point")),
+                VoiceCommandInputParser.select(phrase, listOf(marker)),
+            )
+            assertTrue(VoiceCommandInputParser.looksLikeMarkerCommand(phrase))
+            assertEquals(VoiceCommandSelection.NotFound, VoiceCommandInputParser.select(phrase, emptyList()))
+        }
+        assertEquals(
+            VoiceCommandSelection.Selected(marker, mapOf("type" to "Hostile", "title" to "Gate")),
+            VoiceCommandInputParser.select("call a hostile marker named Gate", listOf(marker)),
+        )
+        assertEquals(
+            VoiceCommandSelection.Disabled(marker.copy(enabled = false)),
+            VoiceCommandInputParser.select("call a point", listOf(marker.copy(enabled = false))),
+        )
+        assertEquals(VoiceCommandSelection.NotFound, VoiceCommandInputParser.select("call a point over there", listOf(marker)))
+        assertFalse(VoiceCommandInputParser.looksLikeMarkerCommand("call my friend"))
     }
 
     @Test
@@ -306,6 +367,16 @@ class VoiceCommandInputParserTest {
             VoiceCommandSelection.Selected(clear, mapOf("title" to "Pizza")),
             VoiceCommandInputParser.select("clear point labelled Pizza", listOf(clear, last)),
         )
+        for (phrase in listOf("remove the marker named Pizza", "delete point titled Pizza")) {
+            assertEquals(
+                VoiceCommandSelection.Selected(clear, mapOf("title" to "Pizza")),
+                VoiceCommandInputParser.select(phrase, listOf(clear, last)),
+            )
+            assertEquals(
+                VoiceCommandSelection.NotFound,
+                VoiceCommandInputParser.select(phrase, listOf(clear.copy(confirmationRequired = false))),
+            )
+        }
         assertEquals(VoiceCommandSelection.NotFound, VoiceCommandInputParser.select("clear point labeled", listOf(clear, last)))
         assertEquals(
             VoiceCommandSelection.NotFound,
@@ -400,6 +471,23 @@ class VoiceCommandInputParserTest {
         ).forEach { unsafe ->
             assertEquals(VoiceCommandSelection.NotFound, VoiceCommandInputParser.select("open sextant", listOf(unsafe)))
         }
+    }
+
+    @Test
+    fun pluginNavigationUsesAvailableHostLabelsRatherThanFixedPluginNames() {
+        val plugin = command("plugin.open.${"a".repeat(64)}", "WearTAK", "Open WearTAK-Plugin-Example Tool")
+            .copy(sourcePluginId = "com.example.tool")
+        for (phrase in listOf("open example tool", "open the example tool plugin")) {
+            assertEquals(VoiceCommandSelection.Selected(plugin), VoiceCommandInputParser.select(phrase, listOf(plugin)))
+        }
+        assertEquals(VoiceCommandSelection.NotFound, VoiceCommandInputParser.select("open example tool", emptyList()))
+        assertEquals(
+            VoiceCommandSelection.NotFound,
+            VoiceCommandInputParser.select("open example tool", listOf(plugin.copy(confirmationRequired = true))),
+        )
+        val chat = command("builtin.open.chat", "WearTAK", "Chat")
+        val chatPlugin = plugin.copy(label = "Open Chat")
+        assertEquals(VoiceCommandSelection.Selected(chat), VoiceCommandInputParser.select("open chat", listOf(chat, chatPlugin)))
     }
 
     @Test

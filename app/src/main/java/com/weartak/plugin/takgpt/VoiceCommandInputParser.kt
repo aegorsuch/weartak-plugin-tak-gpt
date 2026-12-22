@@ -56,21 +56,27 @@ object VoiceCommandInputParser {
         if (utterance.isEmpty()) return VoiceCommandSelection.NotFound
 
         val pluginNavigation = PLUGIN_NAVIGATION_UTTERANCE.matchEntire(utterance)
-        if (pluginNavigation != null) {
+        if (pluginNavigation != null && navigationCommandId(utterance) == null) {
             val requested = pluginName(pluginNavigation.groupValues[1])
             val edition = pluginNavigation.groupValues[2]
-            return selection(commands.filter { command ->
+            val candidates = commands.filter { command ->
+                normalize(command.label).startsWith("open ") &&
+                    pluginName(normalize(command.label)) == requested
+            }
+            val matches = candidates.filter { command ->
                 PLUGIN_OPEN_COMMAND_ID.matches(command.commandId) &&
                     !command.sourcePluginId.isNullOrBlank() &&
-                    safeNavigation(command) && pluginName(normalize(command.label)) == requested &&
+                    safeNavigation(command) &&
                     (edition.isEmpty() || (edition == "dev") == isDevPlugin(command))
-            }.map { it to emptyMap() })
+            }
+            if (candidates.isNotEmpty()) return selection(matches.map { it to emptyMap() })
         }
 
         val directMatches = commands.filter { command ->
             val label = normalize(command.label)
             val sourceAndLabel = normalize("${command.sourceLabel} ${command.label}")
             (utterance == label || utterance == sourceAndLabel) &&
+                (navigationCommandId(utterance) == null || command.sourcePluginId == null) &&
                 (command.commandId !in MARKER_CLEAR_LAST_COMMAND_IDS || safeMarkerClearLast(command)) &&
                 (command.commandId != MARKER_CLEAR_BY_TITLE_COMMAND_ID || safeMarkerClearByTitle(command)) &&
                 (command.commandId !in NAVIGATION_COMMAND_IDS || safeNavigation(command)) &&
@@ -200,22 +206,28 @@ object VoiceCommandInputParser {
     private fun readOnlyQueryCommandId(utterance: String): String? =
         when (utterance) {
             "what time is it", "what is the time", "what's the time", "whats the time",
-            "what is the local time", "what time is it locally", "local time" ->
+            "what is the local time", "what's the local time", "whats the local time",
+            "what time is it locally", "local time" ->
                 "builtin.query.time_local"
             "what is utc time", "what is the utc time", "what time is it in utc",
             "what is zulu time", "what is the zulu time", "what time is it in zulu",
-            "what is the time in zulu", "utc time", "zulu time" ->
+            "what is the time in utc", "what's the time in utc", "whats the time in utc",
+            "what is the time in zulu", "what's the time in zulu", "whats the time in zulu",
+            "utc time", "zulu time" ->
                 "builtin.query.time_utc"
             "current route target point", "what is the current route target point",
-            "what is my current route target point" -> "builtin.query.route_point"
+            "what is my current route target point", "what is my route target point",
+            "what's my route target point", "whats my route target point" -> "builtin.query.route_point"
             "total route points", "route point count", "what is the route point count",
-            "how many points are in the route", "how many route points" -> "builtin.query.route_point_count"
+            "how many points are in the route", "how many points are in my route",
+            "how many route points" -> "builtin.query.route_point_count"
             else -> null
         }
 
     private fun pluginName(label: String): String =
         label.replace("-", " ").removePrefix("open ").removePrefix("the ")
             .removePrefix("weartak plugin ").removeSuffix(" dev").removeSuffix(" release")
+            .removeSuffix(" plugin")
             .replace(" ", "")
 
     private fun isDevPlugin(command: VoiceCommandSpec): Boolean =
@@ -272,7 +284,7 @@ object VoiceCommandInputParser {
         """open\s+(?:the\s+)?(map|chat|chats|alert|alerts|marker|markers|points|bloodhound|settings|plugin|plugins)""",
     )
     private val PLUGIN_NAVIGATION_UTTERANCE = Regex(
-        """open\s+(?:the\s+)?(jumpmaster|lace|mopp|sextant|tak\s*cad)(?:\s+(dev|release))?""",
+        """open\s+(?:the\s+)?(.+?)(?:\s+(dev|release))?""",
     )
     private val PLUGIN_OPEN_COMMAND_ID = Regex("""plugin\.open\.[0-9a-f]{64}""")
     private val MARKER_DROP_UTTERANCE = Regex(
@@ -285,14 +297,14 @@ object VoiceCommandInputParser {
     )
     private val MARKER_CLEAR_LAST_UTTERANCE = Regex("""clear\s+(?:(?:the\s+)?(?:last|recent|most\s+recent)\s+)?point""")
     private val MARKER_CLEAR_BY_TITLE_UTTERANCE = Regex(
-        """clear\s+(?:the\s+)?(?:point|marker)\s+(?:label(?:ed|led)?|named|titled|with\s+(?:title|label))\s+(.+)""",
+        """(?:clear|remove|delete)\s+(?:the\s+)?(?:point|marker)\s+(?:label(?:ed|led)?|named|titled|with\s+(?:title|label))\s+(.+)""",
         RegexOption.IGNORE_CASE,
     )
     private val SIMPLE_POINT_DROP = Regex(
-        """(?:drop|place)\s+(?:a\s+)?(?:2525d\s+)?(?:point|marker)(?:\s+(?:at\s+me|at\s+my\s+location))?""",
+        """(?:(?:please|can you|could you|would you)\s+)?(?:drop|place|call)\s+(?:a\s+)?(?:2525d\s+)?(?:point|marker)(?:\s+(?:at\s+me|at\s+my\s+location))?""",
     )
     private val SHORT_TYPED_POINT_DROP = Regex(
-        """(?:drop|place)\s+(?:a\s+)?(friendly|hostile|neutral|unknown)(?:\s+2525d)?(?:\s+(?:point|marker))?(?:\s+(?:at\s+me|at\s+my\s+location))?(?:\s+(?:label(?:ed|led)?|named|titled|with\s+(?:title|label))\s+(.+))?""",
+        """(?:(?:please|can you|could you|would you)\s+)?(?:drop|place|call)\s+(?:a\s+)?(friendly|hostile|neutral|unknown)(?:\s+2525d)?(?:\s+(?:point|marker))?(?:\s+(?:at\s+me|at\s+my\s+location))?(?:\s+(?:label(?:ed|led)?|named|titled|with\s+(?:title|label))\s+(.+))?""",
         RegexOption.IGNORE_CASE,
     )
     private val ALERT_LABEL_UTTERANCE = Regex(
@@ -300,7 +312,7 @@ object VoiceCommandInputParser {
         RegexOption.IGNORE_CASE,
     )
     private val MARKER_INTENT = Regex(
-        """(?:(?:please|can you|could you|would you)\s+)?(?:drop|place|clear|remove|delete)\b.*\b(?:point|marker|pin)\b.*|(?:(?:please|can you|could you|would you)\s+)?(?:drop|place)\b.*\b(?:friendly|hostile|neutral|unknown)\b.*""",
+        """(?:(?:please|can you|could you|would you)\s+)?(?:drop|place|call|clear|remove|delete)\b.*\b(?:point|marker|pin)\b.*|(?:(?:please|can you|could you|would you)\s+)?(?:drop|place|call)\b.*\b(?:friendly|hostile|neutral|unknown)\b.*""",
     )
     private val ALERT_INTENT = Regex(
         """(?:(?:please|can you|could you|would you)\s+)?(?:call|send|trigger|start|raise|activate)\s+(?:an?\s+)?alert\b.*""",

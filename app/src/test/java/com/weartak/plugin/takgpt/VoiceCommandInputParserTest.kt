@@ -424,6 +424,61 @@ class VoiceCommandInputParserTest {
     }
 
     @Test
+    fun mapTargetPhrasesSelectHostCommandsAndPreserveTargetText() {
+        val target = input("target", VoiceCommandValueType.STRING)
+        val center = command("builtin.map.center_target", "WearTAK", "Center on target")
+            .copy(inputs = listOf(target))
+        val lock = command("builtin.map.lock_target", "WearTAK", "Lock on target")
+            .copy(inputs = listOf(target))
+
+        assertEquals(
+            VoiceCommandSelection.Selected(center, mapOf("target" to "Alpha Team 1")),
+            VoiceCommandInputParser.select("Could you center on Alpha Team 1?", listOf(center, lock)),
+        )
+        assertEquals(
+            VoiceCommandSelection.Selected(lock, mapOf("target" to "Home Base")),
+            VoiceCommandInputParser.select("Lock on Home Base", listOf(center, lock)),
+        )
+        assertEquals(
+            VoiceCommandSelection.Selected(center, mapOf("target" to "Point Alpha")),
+            VoiceCommandInputParser.select("Centre on Point Alpha", listOf(center)),
+        )
+        assertTrue(VoiceCommandInputParser.looksLikeNavigationCommand("Center on Alpha Team 1"))
+        assertTrue(VoiceCommandInputParser.looksLikeNavigationCommand("Lock on"))
+        assertEquals(
+            VoiceCommandSelection.NotFound,
+            VoiceCommandInputParser.select("Center on Alpha Team 1", emptyList()),
+        )
+    }
+
+    @Test
+    fun mapTargetPhrasesRejectUnsafeSchemasAndPreserveDisabledState() {
+        val center = command("builtin.map.center_target", "WearTAK", "Center on target")
+            .copy(inputs = listOf(input("target", VoiceCommandValueType.STRING)))
+        assertEquals(
+            VoiceCommandSelection.Disabled(center.copy(enabled = false)),
+            VoiceCommandInputParser.select("Center on Alpha", listOf(center.copy(enabled = false))),
+        )
+        val unsafe = listOf(
+            center.copy(commandId = "builtin.map.center_on_target"),
+            center.copy(confirmationRequired = true),
+            center.copy(readOnly = true),
+            center.copy(sourcePluginId = "com.example.plugin"),
+            center.copy(inputs = listOf(input("target", VoiceCommandValueType.LONG))),
+            center.copy(inputs = listOf(input("callsign", VoiceCommandValueType.STRING))),
+            center.copy(inputs = emptyList()),
+            center.copy(outputs = listOf(input("value", VoiceCommandValueType.STRING))),
+        )
+        unsafe.forEach {
+            assertEquals(
+                VoiceCommandSelection.NotFound,
+                VoiceCommandInputParser.select("Center on Alpha", listOf(it)),
+            )
+        }
+        assertEquals(VoiceCommandSelection.NotFound, VoiceCommandInputParser.select("Center on", listOf(center)))
+    }
+
+    @Test
     fun pluginNavigationDoesNotFallBackToChatWhenUnavailable() {
         listOf("open jumpmaster", "open lace", "open mopp", "open sextant", "open tak cad").forEach { phrase ->
             assertTrue(VoiceCommandInputParser.looksLikeNavigationCommand(phrase))

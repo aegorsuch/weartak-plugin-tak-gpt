@@ -46,7 +46,9 @@ object VoiceCommandInputParser {
         ALERT_INTENT.matches(normalize(text))
 
     fun looksLikeNavigationCommand(text: String): Boolean =
-        navigationCommandId(normalize(text)) != null || PLUGIN_NAVIGATION_UTTERANCE.matches(normalize(text))
+        navigationCommandId(normalize(text)) != null ||
+            PLUGIN_NAVIGATION_UTTERANCE.matches(normalize(text)) ||
+            MAP_TARGET_INTENT.matches(normalize(text))
 
     fun looksLikeReadOnlyQuery(text: String): Boolean =
         readOnlyQueryCommandId(normalize(text)) != null
@@ -54,6 +56,12 @@ object VoiceCommandInputParser {
     fun select(text: String, commands: List<VoiceCommandSpec>): VoiceCommandSelection {
         val utterance = normalize(text)
         if (utterance.isEmpty()) return VoiceCommandSelection.NotFound
+
+        if (MAP_TARGET_INTENT.matches(utterance)) {
+            return selection(commands.mapNotNull { command ->
+                mapTargetInputs(text, command)?.let { command to it }
+            })
+        }
 
         val pluginNavigation = PLUGIN_NAVIGATION_UTTERANCE.matchEntire(utterance)
         if (pluginNavigation != null && navigationCommandId(utterance) == null) {
@@ -189,6 +197,24 @@ object VoiceCommandInputParser {
     private fun safeNavigation(command: VoiceCommandSpec): Boolean =
         command.inputs.isEmpty() && !command.readOnly && !command.confirmationRequired
 
+    private fun mapTargetInputs(text: String, command: VoiceCommandSpec): Map<String, Any>? {
+        val match = MAP_TARGET_UTTERANCE.matchEntire(text.trim()) ?: return null
+        val commandId = when (match.groupValues[1].lowercase(Locale.ROOT)) {
+            "center", "centre" -> "builtin.map.center_target"
+            "lock" -> "builtin.map.lock_target"
+            else -> return null
+        }
+        if (command.commandId != commandId || command.sourcePluginId != null ||
+            command.readOnly || command.confirmationRequired || command.outputs.isNotEmpty() ||
+            command.inputs.size != 1
+        ) return null
+        val input = command.inputs.single()
+        if (input.name != "target" || !input.required || input.valueType != VoiceCommandValueType.STRING) return null
+        val target = match.groupValues[2].trim().trimEnd('.', '!', '?').trim()
+        if (target.isBlank()) return null
+        return mapOf("target" to target)
+    }
+
     private fun readOnlyQueryInputs(utterance: String, command: VoiceCommandSpec): Map<String, Any>? {
         val commandId = readOnlyQueryCommandId(utterance) ?: return null
         return if (command.commandId == commandId && safeReadOnlyQuery(command)) emptyMap() else null
@@ -282,6 +308,13 @@ object VoiceCommandInputParser {
     )
     private val NAVIGATION_UTTERANCE = Regex(
         """open\s+(?:the\s+)?(map|chat|chats|alert|alerts|marker|markers|points|bloodhound|settings|plugin|plugins)""",
+    )
+    private val MAP_TARGET_UTTERANCE = Regex(
+        """(?:(?:please|can you|could you|would you)\s+)?(center|centre|lock)\s+(?:the\s+)?(?:map\s+)?on\s+(.+)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val MAP_TARGET_INTENT = Regex(
+        """(?:(?:please|can you|could you|would you)\s+)?(?:center|centre|lock)\s+(?:the\s+)?(?:map\s+)?on(?:\s+.*)?""",
     )
     private val PLUGIN_NAVIGATION_UTTERANCE = Regex(
         """open\s+(?:the\s+)?(.+?)(?:\s+(dev|release))?""",

@@ -25,6 +25,9 @@ Say `List commands` or `What can I say?` to show available local commands.
 With a compatible host, `What time is it?` and `What is Zulu time?` read the device clock.
 `Current route target point` and `How many route points?` query an active route. The target
 is a one-based geometry index; the total includes control vertices, not only checkpoints.
+With compatible host map commands, `Center on Alpha Team 1` or `Lock on Home Base` targets a
+contact or point and opens the map. Say its exact callsign or point title; duplicate names are
+not selected automatically. Center moves the map once; lock follows the target.
 Marker drops also accept `Drop Friendly 2525D at my location with title Pizza` and
 `Drop 2525D point at my location with title Pizza`; the latter defaults to Friendly.
 `Drop point`, `Place a point`, `Call a point`, or `Drop friendly at me` requests a Friendly point titled `Point`

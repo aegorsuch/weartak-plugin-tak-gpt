@@ -1,3 +1,21 @@
+def devVersionCode = System.getenv("WEARTAK_DEV_VERSION_CODE")
+if (devVersionCode != null) {
+    if (!(devVersionCode ==~ /[0-9]{1,10}/)) {
+        throw new GradleException("WEARTAK_DEV_VERSION_CODE must be an integer between 1 and 2100000000.")
+    }
+    def parsedDevVersionCode = Long.parseLong(devVersionCode)
+    if (parsedDevVersionCode < 1 || parsedDevVersionCode > 2100000000) {
+        throw new GradleException("WEARTAK_DEV_VERSION_CODE must be an integer between 1 and 2100000000.")
+    }
+    androidComponents {
+        onVariants(selector().withBuildType("debug")) { variant ->
+            variant.outputs.each { output ->
+                output.versionCode.set(parsedDevVersionCode.intValue())
+            }
+        }
+    }
+}
+
 def signingProperties = new Properties()
 def signingPropertiesFile = rootProject.file("signing.properties")
 if (signingPropertiesFile.isFile()) {

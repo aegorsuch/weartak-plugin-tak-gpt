@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$previousDevVersionCode = $env:WEARTAK_DEV_VERSION_CODE
 Push-Location $projectRoot
 try {
     $githubRepository = "aegorsuch/weartak-plugin-tak-gpt"
@@ -22,6 +23,11 @@ try {
         throw "Current commit must exist on the GitHub mirror before publishing a development APK."
     }
 
+    $devVersionCode = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 1577836800
+    if ($devVersionCode -lt 1 -or $devVersionCode -gt 2100000000) {
+        throw "Current time cannot be represented as a development version code."
+    }
+    $env:WEARTAK_DEV_VERSION_CODE = [string]$devVersionCode
     .\gradlew.bat --no-daemon :app:assembleDebug
     if ($LASTEXITCODE -ne 0) {
         throw "Local debug build failed."
@@ -43,7 +49,7 @@ try {
     $version = ($fullVersion -split "\+", 2)[0]
     $versionCode = [int]$metadata.elements[0].versionCode
     if ($fullVersion -notmatch "^[0-9A-Za-z._+-]+$" -or
-            $version -notmatch "^[0-9A-Za-z._-]+$" -or $versionCode -le 0) {
+            $version -notmatch "^[0-9A-Za-z._-]+$" -or $versionCode -ne $devVersionCode) {
         throw "Invalid debug APK version metadata."
     }
     $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
@@ -133,4 +139,5 @@ try {
 }
 finally {
     Pop-Location
+    $env:WEARTAK_DEV_VERSION_CODE = $previousDevVersionCode
 }

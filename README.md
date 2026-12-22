@@ -117,7 +117,8 @@ with release-write access to `aegorsuch/weartak-plugin-tak-gpt`. Debug APKs use 
 WearTAK Dev signing key and require a matching WearTAK development host. Set
 `WEARTAK_DEBUG_KEYSTORE_FILE`, `WEARTAK_DEBUG_STORE_PASSWORD`, `WEARTAK_DEBUG_KEY_ALIAS`,
 and `WEARTAK_DEBUG_KEY_PASSWORD` before publishing. The publisher rejects dirty source and
-APKs without the expected Dev signer or watch ABI.
+APKs without the expected Dev signer or watch ABI. Published Dev builds use a version code
+based on UTC seconds since 2020 so newer builds can be offered as updates.
 The debug manifest uses the WearTAK development host's signature permission, avoiding duplicate
 permission ownership when multiple development plugins are installed.
 
